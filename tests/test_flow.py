@@ -503,6 +503,21 @@ def main() -> int:
     check(two[0]["title"] == "" and two[1]["title"] == "Scopri" and two[1]["link"] == "https://fitactive.it/landing/app",
           "ogni inserzione tiene i propri pulsante, link e titolo")
 
+    class LikeMeta(FakeClient):
+        """Come Meta: su una creatività senza pulsante rifiuta la lettura di call_to_actions."""
+        def get(self, path, **kw):
+            if "call_to_actions" in kw.get("fields", ""):
+                raise metamod.MetaError("(#100) You do not have permission to access this field.", ambiguous=False)
+            return super().get(path, **kw)
+    r = post_new(aware2())
+    item_real = item_of(int(r.headers["Location"].rsplit("/", 1)[1]))
+    fake = LikeMeta()
+    services.create_draft(conn, item_real, fake, uploads)
+    row = conn.execute("SELECT * FROM campaign_items WHERE id=?", (item_real,)).fetchone()
+    check(row["status"] == "bozza" and len([x for x in fake.calls if x.endswith("/ads")]) == 2,
+          "notorietà «reale» (client finto): la rilettura non chiede il modulo e le 2 inserzioni vengono create (%s)" % row["error"])
+    check("text_translation" in row["note"], "notorietà: l'avviso sulle opzioni automatiche di Meta resta")
+
     # --- con un client «reale» finto: ordine delle chiamate, ripresa, interruzioni ---
     class FailOn(FakeClient):
         """Rifiuta le scritture sull'ID indicato."""

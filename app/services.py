@@ -406,7 +406,11 @@ def _ambiguous(exc: Exception) -> bool:
 def verify_creative(client, creative_id: str, form_id: str) -> list:
     """Rilegge la creatività salvata da Meta: nelle campagne a contatti l'ID modulo deve esserci davvero (form_id vuoto:
     notorietà, nessun modulo). Restituisce le opzioni automatiche attive."""
-    info = client.get(creative_id, fields="asset_feed_spec{call_to_actions},degrees_of_freedom_spec")
+    # Meta rifiuta (errore 100) di leggere call_to_actions quando la creatività non ne ha: si chiede solo se serve
+    fields = "degrees_of_freedom_spec"
+    if form_id:
+        fields = "asset_feed_spec{call_to_actions}," + fields
+    info = client.get(creative_id, fields=fields)
     ctas = (info.get("asset_feed_spec") or {}).get("call_to_actions") or []
     saved = [str((c.get("value") or {}).get("lead_gen_form_id")) for c in ctas]
     if form_id and str(form_id) not in saved:
