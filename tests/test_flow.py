@@ -485,6 +485,24 @@ def main() -> int:
     check(services.kind_of({"name": "vecchia"}) == "contatti", "le campagne preparate prima restano a modulo contatti")
     check(b"<th>Tipo</th>" in c.get("/campagne").data and "Notorietà".encode() in c.get("/campagne").data, "l'elenco campagne mostra il tipo")
 
+    def aware2(**over):
+        d = aware(name="Due inserzioni", ad_keys="1,2", cta_2="", body_2="Secondo testo",
+                  img_feed_2=(io.BytesIO(png(81, 100)), "f2.png"), img_story_2=(io.BytesIO(png(91, 160)), "s2.png"))
+        d.update(over)
+        return d
+
+    r = post_new(aware2())
+    check(r.status_code == 302, "notorietà con due inserzioni senza pulsante: accettata")
+    r = post_new(aware2(cta_2="SEE_DETAILS", link_2=""))
+    check(r.status_code == 400 and "Inserzione 2: Con il pulsante serve un link".encode() in r.data,
+          "notorietà: il link viene chiesto anche dalla seconda inserzione")
+    r = post_new(aware2(title_1="Senza pulsante", cta_2="LEARN_MORE", link_2="https://fitactive.it/landing/app", title_2="Scopri"))
+    check(r.status_code == 302, "notorietà: seconda inserzione con pulsante e link accettata")
+    two = json.loads(conn.execute("SELECT params_json FROM campaigns WHERE id=?",
+                                  (int(r.headers["Location"].rsplit("/", 1)[1]),)).fetchone()[0])["ads"]
+    check(two[0]["title"] == "" and two[1]["title"] == "Scopri" and two[1]["link"] == "https://fitactive.it/landing/app",
+          "ogni inserzione tiene i propri pulsante, link e titolo")
+
     # --- con un client «reale» finto: ordine delle chiamate, ripresa, interruzioni ---
     class FailOn(FakeClient):
         """Rifiuta le scritture sull'ID indicato."""

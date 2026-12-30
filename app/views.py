@@ -453,10 +453,10 @@ def _read_ads(f, keys: list, errors: list, warnings: list, kind: str = "contatti
                 errors.append("%sIl nome «%s» è già usato da un'altra inserzione: scegline uno diverso." % (prefix, custom))
             names_seen.add(custom.lower())
         images = {}
-        for kind in ("feed", "story"):
-            info = _save_image(kind, k, prefix, errors, warnings)
+        for fmt in ("feed", "story"):
+            info = _save_image(fmt, k, prefix, errors, warnings)
             if info:
-                images[kind] = info
+                images[fmt] = info
         ad = {"name": custom, "body": body, "title": f.get("title_%s" % k, "").strip(),
               "description": f.get("description_%s" % k, "").strip(), "cta": cta, "images": images}
         if kind == "notorieta" and not cta:
