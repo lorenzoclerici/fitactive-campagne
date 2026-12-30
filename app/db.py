@@ -117,7 +117,6 @@ DEFAULT_SETTINGS = {
     "max_budget_eur": "500",        # tetto di sicurezza al giorno per palestra: oltre questo la piattaforma rifiuta
     "default_cta": "SIGN_UP",
     "link_url": "http://fb.me/",    # per i moduli contatti Meta richiede un link segnaposto (come nelle campagne attuali)
-    "append_gym_to_name": "0",      # 1 = aggiunge « - Nome palestra » al nome campagna
     "timezone": "Europe/Rome",
 }
 

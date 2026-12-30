@@ -48,9 +48,7 @@
     <h2>1 · Nome e palestre</h2>
     <div class="field"><label for="name">Nome della campagna</label>
       <input id="name" name="name" type="text" value="{{ form.get('name', '') }}" placeholder="es. Black Friday 2026" maxlength="200" required>
-      <div class="hint">Lo stesso nome vale per tutte le palestre (campagna e gruppo di inserzioni). Le inserzioni prendono lo stesso nome, con «- Inserzione 2», «- Inserzione 3»… se sono più di una (o il nome che dai tu a ciascuna).</div></div>
-    <div class="field"><label class="checkline"><input type="checkbox" name="append_gym" value="1" {{ 'checked' if form.get('append_gym') }}>
-      Aggiungi «- Nome palestra» in fondo al nome <span class="hint" style="margin:0">(utile quando molte palestre stanno nell'account PRINCIPALE)</span></label></div>
+      <div class="hint">Scrivi il nome generale: il nome della palestra viene aggiunto da solo a campagna, gruppo e inserzioni, per esempio «Promo Gennaio - Nome palestra». Le inserzioni senza un nome proprio prendono quello della campagna (con «- Inserzione 2», «- Inserzione 3»… se sono più di una).</div></div>
 
     <label>Palestre</label>
     <div class="toolbar">

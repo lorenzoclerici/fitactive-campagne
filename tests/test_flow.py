@@ -394,8 +394,12 @@ def main() -> int:
     check([k for k in sent3 if k.startswith("inserzione")] == ["inserzione_1", "inserzione_2", "inserzione_3"], "una richiesta di inserzione per ciascuna")
     check(all(sent3["inserzione_%d" % i]["status"] == "PAUSED" for i in (1, 2, 3)) and sent3["gruppo_inserzioni"]["status"] == "PAUSED"
           and sent3["campagna"]["status"] == "PAUSED", "campagna, gruppo e tutte le inserzioni sono PAUSED")
-    check([sent3["inserzione_%d" % i]["name"] for i in (1, 2, 3)] == ["Campagna multi - Inserzione 1", "Offerta speciale", "Campagna multi - Inserzione 3"],
-          "nomi: «- Inserzione N» se non ne hai dato uno, altrimenti il tuo")
+    base_name = "Campagna multi - %s" % a["name"]
+    check(sent3["campagna"]["name"] == base_name == sent3["gruppo_inserzioni"]["name"],
+          "il nome della palestra viene aggiunto da solo a campagna e gruppo")
+    check([sent3["inserzione_%d" % i]["name"] for i in (1, 2, 3)]
+          == [base_name + " - Inserzione 1", "Offerta speciale - %s" % a["name"], base_name + " - Inserzione 3"],
+          "…e a ogni inserzione: «- Inserzione N» se non ne hai dato uno, altrimenti il tuo nome, sempre con la palestra")
     check({sent3["inserzione_%d" % i]["adset_id"] for i in (1, 2, 3)} == {ids3["adset_id"]}, "tutte le inserzioni stanno nello stesso gruppo di inserzioni")
     afs = [sent3["creativita_%d" % i]["asset_feed_spec"] for i in (1, 2, 3)]
     check([x["bodies"][0]["text"] for x in afs] == ["Testo 1 🖤", "Testo 3 🖤", "Testo 4 🖤"] and afs[2]["call_to_actions"][0]["type"] == "GET_OFFER",
@@ -573,7 +577,7 @@ def main() -> int:
     services.create_draft(conn, item5, FailNth("/adcreatives", 2, saved_form=form_a), uploads)
     row = conn.execute("SELECT * FROM campaign_items WHERE id=?", (item5,)).fetchone()
     ids5 = json.loads(row["meta_json"])
-    check(row["status"] == "errore" and "creatività 2 di 3" in row["error"] and "Campagna multi ripresa - Inserzione 2" in row["error"] and "Esito incerto" in row["error"],
+    check(row["status"] == "errore" and "creatività 2 di 3" in row["error"] and "Campagna multi ripresa - %s - Inserzione 2" % a["name"] in row["error"] and "Esito incerto" in row["error"],
           "errore sulla creatività della 2ª inserzione: dice quale e cosa cercare in Ads Manager")
     check("ad_id" in ids5["ads"][0] and "creative_id" not in ids5["ads"][1] and "campaign_id" in ids5 and "adset_id" in ids5,
           "restano salvati campagna, gruppo e la 1ª inserzione completa")

@@ -106,7 +106,7 @@ MAX_ADS = 10
 # ----------------------------------------------------------------------------- utilità
 def final_name(params: dict, gym: dict, settings: dict) -> str:
     base = params["name"].strip()
-    if settings.get("append_gym_to_name") == "1" or params.get("append_gym"):
+    if params.get("append_gym"):          # sempre vero per le campagne nuove; quelle vecchie restano com'erano
         return "%s - %s" % (base, gym["name"])
     return base
 
@@ -128,7 +128,7 @@ def ad_name(params: dict, gym: dict, settings: dict, index: int) -> str:
     base = final_name(params, gym, settings)
     custom = (ads[index].get("name") or "").strip()
     if custom:
-        return "%s - %s" % (custom, gym["name"]) if (settings.get("append_gym_to_name") == "1" or params.get("append_gym")) else custom
+        return "%s - %s" % (custom, gym["name"]) if params.get("append_gym") else custom
     return base if len(ads) == 1 else "%s - Inserzione %d" % (base, index + 1)
 
 

@@ -545,7 +545,7 @@ def campaign_new():
             return _new_campaign_page(kind, gyms=gyms_, form=f, selected_slugs={g["slug"] for g in selected},
                                       settings=settings, ad_keys=keys), 400
         params = {"kind": kind, "name": name, "budget_eur": budget, "start": start, "end": end,
-                  "append_gym": bool(f.get("append_gym")), "ads": ads, **extra}
+                  "append_gym": True, "ads": ads, **extra}      # ogni palestra ha il suo nome in coda
         who = current_user()["email"]
         cur = db.execute("INSERT INTO campaigns(name, params_json, created_by, created_at) VALUES (?,?,?,?)",
                          (name, json.dumps(params, ensure_ascii=False), who, now_iso()))
@@ -563,8 +563,7 @@ def campaign_new():
     kind = request.args.get("tipo", "")
     if kind not in services.KINDS:          # primo passo: si sceglie il tipo di campagna
         return render_template("campaign_type.html")
-    form = {"budget_eur": settings["default_budget_eur"],
-            "append_gym": "1" if settings["append_gym_to_name"] == "1" else ""}
+    form = {"budget_eur": settings["default_budget_eur"]}
     if kind == "contatti":
         form["cta_1"] = settings["default_cta"]
     else:
@@ -741,7 +740,7 @@ def settings_page():
                 flash("Il link deve iniziare con http:// o https://", "error")
                 return redirect(url_for("views.settings_page"))
             for k, v in (("budget_level", level), ("default_budget_eur", budget), ("max_budget_eur", max_budget), ("default_cta", cta),
-                         ("link_url", link), ("append_gym_to_name", "1" if f.get("append_gym_to_name") else "0")):
+                         ("link_url", link)):
                 set_setting(db, k, v)
             db.commit()
             log_event(db, who, "impostazioni salvate (budget a livello %s, pulsante %s)" % (level, cta))

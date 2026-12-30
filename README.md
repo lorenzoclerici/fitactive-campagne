@@ -67,6 +67,11 @@ Da sapere:
 | 4. «Pubblica selezionate» | Attiva inserzioni, gruppo e campagna (chiede conferma con budget totale). |
 | «Metti in pausa» | Rimette in pausa le campagne attive. |
 
+### Nomi su Meta
+Si scrive solo il nome generale. A campagna, gruppo di inserzioni e inserzioni la piattaforma aggiunge da sola
+«- Nome palestra» (il nome è quello della pagina «Palestre»). Nella pagina della campagna si leggono i nomi finali prima di
+creare le bozze. Le bozze già create su Meta non vengono rinominate.
+
 ### Più inserzioni nella stessa campagna
 Nella pagina «Nuova campagna», «+ Aggiungi un'altra inserzione» (massimo 10). Tutte le inserzioni di una palestra stanno
 nello **stesso gruppo di inserzioni**: stesso targeting, budget e date, e il budget è uno solo, che Meta divide tra loro.
