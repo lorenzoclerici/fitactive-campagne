@@ -10,7 +10,7 @@ cd "/Users/lorenzoclerici/Desktop/Automazione Fit Active "
 .venv/bin/python run.py
 ```
 
-Poi apri http://127.0.0.1:5051. Non c'è login: la piattaforma è per l'uso interno dell'agenzia, in locale.
+Poi apri http://127.0.0.1:5051. In locale non c'è nessun accesso da fare.
 
 Se la cartella `.venv` non esiste (altro computer):
 
@@ -20,6 +20,42 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 **Avvio semplice:** doppio clic su `Avvia piattaforma.command` (accende la piattaforma e apre il browser; resta accesa
 finché la finestra del Terminale è aperta). Se il link http://127.0.0.1:5051 non si apre, la piattaforma è spenta.
+
+## Mettere online (GitHub → Vercel)
+
+Online entra **chi ha il link di accesso** (`https://<sito>/entra/<chiave>`), senza utenti né password. Chi conosce solo
+l'indirizzo del sito non vede nulla. Chi ha il link può fare tutto, anche pubblicare campagne che spendono.
+
+Vercel non conserva file: database e grafiche stanno su **Turso** (database SQLite online).
+
+1. **Database.** Su [Turso](https://app.turso.tech) crea un database (posizione: Francoforte, se disponibile). Copia
+   l'indirizzo `libsql://…` e crea un token di accesso.
+2. **Chiave del link.** Creane una nel Terminale e tienila da parte:
+   ```bash
+   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
+3. **Vercel.** «Add New → Project» e importa questo repository da GitHub. Prima di «Deploy», in *Environment Variables*:
+
+   | Nome | Valore |
+   |---|---|
+   | `ACCESS_KEY` | la chiave del passo 2 (almeno 24 caratteri) |
+   | `TURSO_DATABASE_URL` | l'indirizzo `libsql://…` |
+   | `TURSO_AUTH_TOKEN` | il token di Turso |
+   | `META_ACCESS_TOKEN` | il token di Meta (quello di `.env`) |
+   | `META_API_VERSION` | `v26.0` |
+
+4. **Primo accesso.** Apri `https://<nome-progetto>.vercel.app/entra/<chiave>`, poi Impostazioni → «Carica l'elenco
+   palestre» e scegli `data/seed_gyms.json` dal computer (non è su GitHub). L'elenco si carica una volta: per aggiornarlo
+   serve la variabile `ALLOW_GYM_IMPORT=1`.
+
+Da sapere:
+- La piattaforma online parte con un database **vuoto**: campagne e ID modulo salvati in locale non vengono copiati.
+- Creando bozze, pubblicando o creando moduli **tieni aperta la pagina**: il lavoro avanza una palestra alla volta. Se la
+  chiudi, dopo 5 minuti il resto viene annullato (non riparte da solo) e si ripreme il pulsante.
+- Grafiche sopra i 4 MB: vengono compresse in JPG (limite di Vercel).
+- Per togliere l'accesso a chi ha il vecchio link: cambia `ACCESS_KEY` e ripubblica.
+- Il piano gratuito di Vercel (Hobby) è riservato dai suoi termini a uso personale e non commerciale: per l'agenzia serve
+  il piano Pro.
 
 ## Come funziona
 
@@ -78,18 +114,22 @@ stand-by: si sbloccano aggiungendole in `STANDBY`/`GYM_MAP` di `tools/build_seed
 Si imposta in `.env` (`META_API_VERSION`, ora `v26.0`). Le versioni vecchie scadono: ogni tanto va aggiornata.
 
 ## Sicurezza
-- Il token Meta sta solo in `.env` (mai nel database, nei log o nell'interfaccia) e viaggia nell'header Authorization; l'unica eccezione è la «Verifica del token», dove Meta richiede il token come parametro della richiesta di controllo.
-- **Nessun login**: chiunque riesca ad aprire la piattaforma può creare e pubblicare campagne. Per questo risponde solo se aperta da `127.0.0.1`/`localhost` (rifiuta altri indirizzi) e ogni modulo ha la protezione CSRF, così nemmeno una pagina web esterna può usarla dal tuo browser.
-- **Non metterla online senza aggiungere prima un accesso con utente e password** (e HTTPS).
-- La piattaforma lavora **solo** sugli account e sulle Pagine delle palestre elencate: nessun altro cliente.
-- «Pubblica» chiede sempre conferma; ogni azione importante finisce nel registro «Attività» (senza login, senza il nome di chi l'ha fatta).
-- Il server di `run.py` è solo per uso in locale (127.0.0.1). Per metterla online serve un server di produzione dietro HTTPS, con **un solo processo** (es. `gunicorn -w 1 --threads 4`): i lavori in background sono in memoria.
+- Il token Meta sta solo in `.env` (online: nelle variabili di Vercel), mai nel database, nei log o nell'interfaccia, e viaggia nell'header Authorization; l'unica eccezione è la «Verifica del token», dove Meta richiede il token come parametro della richiesta di controllo.
+- **Nessun utente e password.** In locale la piattaforma risponde solo da `127.0.0.1`/`localhost`; online solo a chi è entrato dal link di accesso. Ogni modulo ha la protezione CSRF.
+- Il link vale come una chiave: chi lo riceve può creare e pubblicare campagne. Non va messo in chat pubbliche o documenti condivisi fuori dall'agenzia.
+- La piattaforma lavora **solo** sugli account e sulle Pagine delle palestre elencate; online l'elenco non si può sostituire con il solo link.
+- «Pubblica» chiede sempre conferma; ogni azione importante finisce nel registro «Attività» (senza il nome di chi l'ha fatta).
+- Il repository è pubblico: non aggiungere mai `.env`, la cartella `data/` né file Excel/CSV del cliente.
 
 ## Struttura
 ```
-run.py                 avvio
-app/                   piattaforma (Flask): views, services (regole e richieste a Meta), meta (client), db, auth (solo CSRF e controllo indirizzo)
+run.py                 avvio in locale
+index.py               avvio su Vercel (online)
+app/                   piattaforma (Flask): views, services (regole e richieste a Meta), meta (client), db e turso (database),
+                       storage (grafiche), jobs (coda dei lavori), auth (link di accesso e CSRF)
+public/static/         stile e script del browser
 tools/build_seed.py    legge file Excel + Meta e produce data/seed_gyms.json
 scripts/check_meta_token.py   controlla permessi, account e Pagine del token
 tests/test_flow.py     prova end-to-end in simulazione (non tocca dati veri)
+tests/test_online.py   prova della versione online con un finto database Turso
 ```

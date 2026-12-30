@@ -2,6 +2,29 @@
   "use strict";
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const CSRF = ($('meta[name="csrf"]') || {}).content || "";
+
+  /* ---------- online: il server non lavora in sottofondo, la coda la porta avanti questa pagina ---------- */
+  let driving = false;
+  window.addEventListener("beforeunload", (e) => { if (driving) { e.preventDefault(); e.returnValue = ""; } });
+  const drive = (live, info) => {
+    if (live.dataset.drive !== "1" || live.dataset.running !== "1") return;
+    driving = true;
+    let failures = 0;
+    const next = async () => {
+      try {
+        const r = await fetch(live.dataset.step, { method: "POST", headers: { "X-CSRF": CSRF, Accept: "application/json" } });
+        if (!r.ok) throw new Error(r.status);
+        const d = await r.json();
+        failures = 0;
+        if (d.running) setTimeout(next, d.busy ? 4000 : 300); else driving = false;
+      } catch (e) {
+        if (++failures < 70) setTimeout(next, 6000);      // oltre il tempo dopo il quale il server dà l'elemento per interrotto
+        else { driving = false; if (info) info.textContent = "Operazione ferma: ricarica la pagina."; }
+      }
+    };
+    next();
+  };
   const CTA = { SIGN_UP: "Iscriviti", APPLY_NOW: "Candidati ora", LEARN_MORE: "Scopri di più", GET_OFFER: "Ottieni offerta",
                 CONTACT_US: "Contattaci", GET_QUOTE: "Richiedi preventivo", SUBSCRIBE: "Abbonati" };
 
@@ -126,6 +149,61 @@
     });
     renumber();
     count();
+
+    /* ---- invio: prima le grafiche, una alla volta, poi il resto del modulo ---- */
+    const maxUpload = parseInt(form.dataset.maxUpload, 10);
+    const fit = async (file) => {
+      if (file.size <= maxUpload) return file;
+      const img = await createImageBitmap(file);
+      let scale = 1, quality = 0.92;
+      for (let i = 0; i < 8; i++) {
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        const g = c.getContext("2d");
+        g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+        const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", quality));
+        if (blob && blob.size <= maxUpload) return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
+        if (quality > 0.85) quality = 0.85; else scale *= 0.85;
+      }
+      return file;
+    };
+    let sending = false;
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (sending) return;
+      sending = true;
+      const btn = $('button[type="submit"]', form), label = btn.textContent;
+      const inputs = $$('input[type="file"]', form).filter((i) => i.files.length);
+      const added = [];
+      const hidden = (name, value) => {
+        const h = document.createElement("input");
+        h.type = "hidden"; h.name = name; h.value = value;
+        form.appendChild(h); added.push(h);
+      };
+      btn.disabled = true;
+      try {
+        for (let i = 0; i < inputs.length; i++) {
+          btn.textContent = "Carico le grafiche… " + (i + 1) + " di " + inputs.length;
+          const input = inputs[i], original = input.files[0];
+          const file = await fit(original);
+          const fd = new FormData();
+          fd.append("kind", input.dataset.f);
+          fd.append("file", file, file.name);
+          const r = await fetch(form.dataset.upload, { method: "POST", headers: { "X-CSRF": CSRF }, body: fd });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok || !d.ok) throw new Error(original.name + ": " + (d.error || "caricamento non riuscito, riprova."));
+          hidden(input.name + "_ref", d.file);
+          hidden(input.name + "_name", original.name);
+        }
+        inputs.forEach((i) => (i.disabled = true));
+        form.submit();
+      } catch (e) {
+        added.forEach((h) => h.remove());
+        btn.disabled = false; btn.textContent = label; sending = false;
+        alert(e.message);
+      }
+    });
+    window.addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
   }
 
   /* ---------- dettaglio campagna: selezione, conferma, aggiornamento stato ---------- */
@@ -165,13 +243,14 @@
           er.textContent = it.error; er.style.display = it.error ? "" : "none"; er.className = it.error ? "flash error" : "";
           $('[data-role="note"]', tr).textContent = it.note;
         });
-        $("#liveinfo").textContent = d.running ? "Operazione in corso…" : "";
+        $("#liveinfo").textContent = d.running ? "Operazione in corso…" + (live.dataset.drive === "1" ? " Tieni aperta questa pagina finché ha finito." : "") : "";
         if (wasRunning && !d.running) { location.reload(); return; }
         wasRunning = d.running;
         if (d.running) setTimeout(poll, 1800);
       } catch (e) { setTimeout(poll, 4000); }
     };
     if (wasRunning) setTimeout(poll, 1200);
+    if (live) drive(live, $("#liveinfo"));
   }
 
   /* ---------- moduli contatti: domande del modello, creazione sulle Pagine ---------- */
@@ -245,12 +324,13 @@
           er.textContent = g.error; er.style.display = g.error ? "" : "none"; er.className = g.error ? "flash error" : "";
           $('[data-role="note"]', tr).textContent = g.note;
         });
-        $("#formsinfo").textContent = d.running ? "Creazione in corso…" : "";
+        $("#formsinfo").textContent = d.running ? "Creazione in corso…" + (live.dataset.drive === "1" ? " Tieni aperta questa pagina finché ha finito." : "") : "";
         if (wasRunning && !d.running) { location.reload(); return; }
         wasRunning = d.running;
         if (d.running) setTimeout(poll, 1500);
       } catch (e) { setTimeout(poll, 4000); }
     };
     if (wasRunning) setTimeout(poll, 1000);
+    drive(live, $("#formsinfo"));
   }
 })();

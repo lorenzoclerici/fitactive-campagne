@@ -28,7 +28,7 @@
     <p>Struttura, targeting e account di ogni palestra sono già fissati. Qui indichi solo nome, palestre, testo, grafiche, budget e date.</p></div>
 </div>
 
-<form method="post" enctype="multipart/form-data" id="newform" novalidate>
+<form method="post" enctype="multipart/form-data" id="newform" novalidate data-upload="{{ url_for('views.upload_image') }}" data-max-upload="{{ config.UPLOAD_LIMIT }}">
 <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
 <div class="layout">
 <div>
@@ -68,7 +68,8 @@
     <h2>2 · Inserzioni</h2>
     <p class="small">Ogni palestra avrà <b>una campagna e un gruppo di inserzioni</b>, e dentro il gruppo le inserzioni che crei qui sotto
       (stesso targeting, budget e date: Meta distribuisce la spesa tra loro). Ognuna ha testo, pulsante e grafiche proprie, uguali per tutte le palestre scelte.
-      La grafica Feed viene usata nel feed; quella Storie su Storie e Reel (come nelle campagne attuali).</p>
+      La grafica Feed viene usata nel feed; quella Storie su Storie e Reel (come nelle campagne attuali).{% if hosted %}
+      Le immagini sopra i 4 MB vengono compresse in JPG prima del caricamento.{% endif %}</p>
     <input type="hidden" name="ad_keys" id="ad_keys" value="{{ ad_keys|join(',') }}">
     <div id="ads" data-max="{{ max_ads }}">
       {% for k in ad_keys %}{{ ad_card(k, loop.index, form, ctas) }}{% endfor %}

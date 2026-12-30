@@ -11,16 +11,17 @@ from datetime import datetime
 from flask import (Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request,
                    send_from_directory, url_for)
 
-from . import forms
+from . import forms, jobs, storage
 from . import meta as metamod
 from . import services
 from .auth import login_required, current_user
 from .db import (DEFAULT_SETTINGS, get_db, get_settings, gym_dict, log_event, now_iso, set_setting,
-                 sync_gyms_from_seed)
+                 sync_gyms, sync_gyms_from_seed)
 
 bp = Blueprint("views", __name__)
 
 FORM_ID_RE = re.compile(r"^\d{8,20}$")
+UPLOAD_NAME_RE = re.compile(r"^[0-9a-f]{32}\.(jpg|png)$")
 ALLOWED_IMG = {"jpg", "jpeg", "png"}
 REQUIRED_SCOPES = ["ads_management", "ads_read", "business_management", "pages_show_list", "pages_read_engagement"]
 
@@ -254,6 +255,7 @@ def _read_spec(f) -> dict:
 
 
 def _forms_context(db, spec, errors=None):
+    running = forms.is_running()          # prima di leggere gli esiti: può annullare un lavoro abbandonato
     gyms_ = _gyms(db)
     jobs = {r["gym_id"]: dict(r) for r in db.execute("SELECT * FROM form_jobs")}
     for g in gyms_:
@@ -263,7 +265,7 @@ def _forms_context(db, spec, errors=None):
         sample = forms.payload(spec) if not forms.validate_spec(spec) else None
     except (KeyError, ValueError):
         sample = None
-    return dict(spec=spec, gyms=gyms_, qtypes=forms.QUESTION_TYPES, sample=sample, running=forms.is_running(),
+    return dict(spec=spec, gyms=gyms_, qtypes=forms.QUESTION_TYPES, sample=sample, running=running,
                 form_status=forms.FORM_STATUS_LABEL, max_questions=forms.MAX_QUESTIONS)
 
 
@@ -312,8 +314,9 @@ def forms_page():
 @bp.route("/moduli/stato.json")
 @login_required
 def forms_status():
+    running = forms.is_running()
     rows = get_db().execute("SELECT j.*, g.slug FROM form_jobs j JOIN gyms g ON g.id=j.gym_id").fetchall()
-    return jsonify(running=forms.is_running(), gyms=[{
+    return jsonify(running=running, gyms=[{
         "slug": r["slug"], "status": r["status"], "label": forms.FORM_STATUS_LABEL.get(r["status"], r["status"]),
         "error": r["error"], "note": r["note"], "form_id": r["form_id"]} for r in rows])
 
@@ -333,50 +336,80 @@ def campaigns():
     return render_template("campaigns.html", campaigns=rows)
 
 
-def _save_image(kind: str, key: str, prefix: str, errors: list, warnings: list):
-    """Salva la grafica `kind` (feed/story) dell'inserzione `key`. `prefix` (es. «Inserzione 2: ») è vuoto con una sola inserzione."""
-    f = request.files.get("img_%s_%s" % (kind, key))
+def _check_image(name: str, original: str, kind: str, prefix: str, errors: list, warnings: list):
+    """Controlla il file `name` già nella cartella dei caricamenti; se non va bene lo cancella e spiega perché."""
     label = "Feed" if kind == "feed" else "Storie"
-    if not f or not f.filename:
-        errors.append("%sCarica la grafica %s." % (prefix, label))
-        return None
-    ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
-    if ext not in ALLOWED_IMG:
-        errors.append("%sGrafica %s: formato non valido (usa JPG o PNG)." % (prefix, label))
-        return None
-    name = "%s.%s" % (uuid.uuid4().hex, "jpg" if ext == "jpeg" else ext)
     path = current_app.config["UPLOADS"] / name
-    f.save(path)
-    if path.stat().st_size > 30 * 1024 * 1024:
-        path.unlink()
-        errors.append("%sGrafica %s: supera i 30 MB." % (prefix, label))
+
+    def reject(message):
+        storage.delete(get_db(), name)
+        errors.append(message)
         return None
+
+    if path.stat().st_size > 30 * 1024 * 1024:
+        return reject("%sGrafica %s: supera i 30 MB." % (prefix, label))
     info = image_info(path)
     if not info:
-        path.unlink()
-        errors.append("%sGrafica %s: il file non è un'immagine JPG/PNG valida." % (prefix, label))
-        return None
+        return reject("%sGrafica %s: il file non è un'immagine JPG/PNG valida." % (prefix, label))
     w, h = info
     if w <= 0 or h <= 0:
-        path.unlink()
-        errors.append("%sGrafica %s: dimensioni dell'immagine non valide." % (prefix, label))
-        return None
+        return reject("%sGrafica %s: dimensioni dell'immagine non valide." % (prefix, label))
     ratio = w / h
     if kind == "feed" and ratio < 0.65:
-        path.unlink()
-        errors.append("%sGrafica Feed: è molto stretta e alta (%d×%d), sembra quella per le Storie. Hai scambiato i due file?" % (prefix, w, h))
-        return None
+        return reject("%sGrafica Feed: è molto stretta e alta (%d×%d), sembra quella per le Storie. Hai scambiato i due file?" % (prefix, w, h))
     if kind == "story" and ratio > 0.75:
-        path.unlink()
-        errors.append("%sGrafica Storie: è quasi quadrata o orizzontale (%d×%d), sembra quella per il Feed. Hai scambiato i due file?" % (prefix, w, h))
-        return None
+        return reject("%sGrafica Storie: è quasi quadrata o orizzontale (%d×%d), sembra quella per il Feed. Hai scambiato i due file?" % (prefix, w, h))
     ok = (0.77 <= ratio <= 1.02) if kind == "feed" else (0.53 <= ratio <= 0.60)
     if not ok:
         warnings.append("%sGrafica %s: %d×%d px, proporzioni diverse da quelle attese (%s)." % (
             prefix, label, w, h, "4:5 o 1:1" if kind == "feed" else "9:16"))
     if min(w, h) < 600:
         warnings.append("%sGrafica %s: risoluzione bassa (%d×%d px)." % (prefix, label, w, h))
-    return {"file": name, "original": f.filename, "w": w, "h": h}
+    return {"file": name, "original": original, "w": w, "h": h}
+
+
+def _store_image(f, kind: str, prefix: str, errors: list, warnings: list):
+    ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
+    if ext not in ALLOWED_IMG:
+        errors.append("%sGrafica %s: formato non valido (usa JPG o PNG)." % (prefix, "Feed" if kind == "feed" else "Storie"))
+        return None
+    name = "%s.%s" % (uuid.uuid4().hex, "jpg" if ext == "jpeg" else ext)
+    f.save(current_app.config["UPLOADS"] / name)
+    info = _check_image(name, f.filename, kind, prefix, errors, warnings)
+    if info:
+        storage.persist(get_db(), name)
+    return info
+
+
+def _save_image(kind: str, key: str, prefix: str, errors: list, warnings: list):
+    """La grafica `kind` (feed/story) dell'inserzione `key`: inviata con il modulo, oppure già caricata dal browser
+    con /carica (in quel caso arriva solo il nome). `prefix` (es. «Inserzione 2: ») è vuoto con una sola inserzione."""
+    f = request.files.get("img_%s_%s" % (kind, key))
+    if f and f.filename:
+        return _store_image(f, kind, prefix, errors, warnings)
+    ref = request.form.get("img_%s_%s_ref" % (kind, key), "")
+    if UPLOAD_NAME_RE.match(ref):
+        storage.ensure(get_db(), [ref])
+        if (current_app.config["UPLOADS"] / ref).exists():
+            original = request.form.get("img_%s_%s_name" % (kind, key), ref)[:200]
+            return _check_image(ref, original, kind, prefix, errors, warnings)
+    errors.append("%sCarica la grafica %s." % (prefix, "Feed" if kind == "feed" else "Storie"))
+    return None
+
+
+@bp.route("/carica", methods=["POST"])
+@login_required
+def upload_image():
+    """Una grafica alla volta: online ogni richiesta può pesare al massimo pochi MB."""
+    f = request.files.get("file")
+    kind = request.form.get("kind")
+    if kind not in ("feed", "story") or not f or not f.filename:
+        return jsonify(ok=False, error="File mancante."), 400
+    errors: list = []
+    info = _store_image(f, kind, "", errors, [])
+    if not info:
+        return jsonify(ok=False, error=" ".join(errors)), 400
+    return jsonify(ok=True, file=info["file"])
 
 
 def _ad_keys(f) -> list:
@@ -421,12 +454,8 @@ def _read_ads(f, keys: list, errors: list, warnings: list) -> list:
 
 
 def _delete_ad_images(ads: list) -> None:
-    for ad in ads:
-        for info in (ad.get("images") or {}).values():
-            try:
-                (current_app.config["UPLOADS"] / info["file"]).unlink()
-            except OSError:
-                pass
+    for name in storage.campaign_files(ads):
+        storage.delete(get_db(), name)
 
 
 @bp.route("/campagne/nuova", methods=["GET", "POST"])
@@ -501,14 +530,16 @@ def campaign_detail(cid):
     params = json.loads(c["params_json"])
     ads = services.get_ads(params)
     settings = get_settings(db)
+    running = services.is_running(cid)          # prima di leggere gli elementi: può annullare un lavoro abbandonato
     items = _items(db, cid)
+    present = storage.available(db, storage.campaign_files(ads))
     gyms_by_id = {g["id"]: g for g in _gyms(db)}
     for it in items:
         g = gyms_by_id[it["gym_id"]]
         it["final_name"] = services.final_name(params, g, settings)
         it["ad_names"] = [services.ad_name(params, g, settings, i) for i in range(len(ads))]
         it["summary"] = g["summary"]
-        it["problems"] = services.preflight(g, params, settings["mode"] != "reale", current_app.config["UPLOADS"]) \
+        it["problems"] = services.preflight(g, params, settings["mode"] != "reale", current_app.config["UPLOADS"], present) \
             if it["status"] in ("da_creare", "errore") else []
         it["preview"] = services.preview_payloads(g, params, settings, settings["mode"] != "reale") \
             if g["targeting"] and not it["payload"] else {}
@@ -516,15 +547,16 @@ def campaign_detail(cid):
     can_delete = not any(it["created"] and not it["simulated"] for it in items)
     only_sim = any(it["created"] for it in items) and all(it["simulated"] for it in items if it["created"])
     return render_template("campaign_detail.html", c=c, params=params, ads=ads, items=items, totals=totals,
-                           running=services.is_running(cid), settings=settings, can_delete=can_delete,
+                           running=running, settings=settings, can_delete=can_delete,
                            sim_banner=only_sim)
 
 
 @bp.route("/campagne/<int:cid>/stato.json")
 @login_required
 def campaign_status(cid):
+    running = services.is_running(cid)
     items = _items(get_db(), cid)
-    return jsonify(running=services.is_running(cid), items=[{
+    return jsonify(running=running, items=[{
         "id": i["id"], "status": i["status"], "label": services.STATUS_LABEL.get(i["status"], i["status"]),
         "error": i["error"], "note": i["note"], "simulated": bool(i["simulated"]),
     } for i in items])
@@ -547,9 +579,10 @@ def campaign_action(cid):
         if used:
             flash("Questa campagna ha già elementi creati davvero su Meta: non si può eliminare da qui (usa Ads Manager).", "error")
             return redirect(url_for("views.campaign_detail", cid=cid))
-        _delete_ad_images(services.get_ads(json.loads(c["params_json"])))
+        db.execute("DELETE FROM campaign_items WHERE campaign_id=?", (cid,))
         db.execute("DELETE FROM campaigns WHERE id=?", (cid,))
         db.commit()
+        _delete_ad_images(services.get_ads(json.loads(c["params_json"])))
         log_event(db, who, "campagna #%d «%s» eliminata (nulla creato davvero su Meta)" % (cid, c["name"]))
         flash("Campagna eliminata.", "ok")
         return redirect(url_for("views.campaigns"))
@@ -595,9 +628,31 @@ def campaign_action(cid):
     return redirect(url_for("views.campaign_detail", cid=cid))
 
 
+def _advance(kind: str, ref_id: int):
+    """Online: lavora un elemento della coda. In locale ci pensa il thread: qui si risponde solo se è in corso."""
+    db = get_db()
+    if not current_app.config["HOSTED"]:
+        return jsonify(running=jobs.running(db, kind, ref_id), busy=True)
+    result = jobs.step(current_app._get_current_object(), db, kind, ref_id)
+    return jsonify(running=result != "done", busy=result == "busy")
+
+
+@bp.route("/campagne/<int:cid>/avanza", methods=["POST"])
+@login_required
+def campaign_advance(cid):
+    return _advance(services.JOB, cid)
+
+
+@bp.route("/moduli/avanza", methods=["POST"])
+@login_required
+def forms_advance():
+    return _advance(forms.JOB, 0)
+
+
 @bp.route("/media/<path:name>")
 @login_required
 def media(name):
+    storage.ensure(get_db(), [name])
     return send_from_directory(current_app.config["UPLOADS"], name)
 
 
@@ -645,7 +700,7 @@ def settings_page():
                 if request.form.get("confirm", "").strip().upper() != "REALE":
                     flash("Per passare alla modalità reale scrivi REALE nel campo di conferma.", "error")
                 elif not env.get("META_ACCESS_TOKEN"):
-                    flash("Token Meta mancante in .env: impossibile passare alla modalità reale.", "error")
+                    flash("Token Meta mancante (META_ACCESS_TOKEN): impossibile passare alla modalità reale.", "error")
                 else:
                     set_setting(db, "mode", "reale")
                     db.commit()
@@ -674,6 +729,8 @@ def settings_page():
                     "esistente a un'inserzione: lo verifichiamo con la prova su una palestra pilota"), "warn")
             except metamod.MetaError as exc:
                 flash("Verifica token fallita: %s" % exc, "error")
+        elif action == "upload_seed":
+            _import_gyms(db, who)
         elif action == "reload_seed":
             res = sync_gyms_from_seed(db, current_app.config["SEED_FILE"])
             if not res["file"]:
@@ -685,7 +742,32 @@ def settings_page():
         return redirect(url_for("views.settings_page"))
     env = metamod.read_env(current_app.config["ROOT"])
     return render_template("settings.html", ctas=services.CTA_CHOICES, token_present=bool(env.get("META_ACCESS_TOKEN")),
-                           api_version=env.get("META_API_VERSION") or metamod.DEFAULT_API_VERSION)
+                           api_version=env.get("META_API_VERSION") or metamod.DEFAULT_API_VERSION,
+                           n_gyms=db.execute("SELECT COUNT(*) FROM gyms").fetchone()[0], can_import=_can_import(db))
+
+
+def _can_import(db) -> bool:
+    """Online l'elenco palestre si carica una volta sola: chi ha il link non deve poter aggiungere account pubblicitari.
+    Per aggiornarlo si mette ALLOW_GYM_IMPORT=1 nelle variabili di ambiente."""
+    if not current_app.config["HOSTED"]:
+        return False
+    return current_app.config["ALLOW_GYM_IMPORT"] or db.execute("SELECT COUNT(*) FROM gyms").fetchone()[0] == 0
+
+
+def _import_gyms(db, who: str) -> None:
+    if not _can_import(db):
+        abort(400, "Il caricamento dell'elenco palestre non è consentito.")
+    f = request.files.get("seed")
+    try:
+        data = json.loads(f.read().decode("utf-8"))
+        if not data["gyms"] or not all(g["slug"] and g["name"] and "standby" in g and g["account_mode"] for g in data["gyms"]):
+            raise ValueError
+        res = sync_gyms(db, data)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        flash("File non valido: serve il file data/seed_gyms.json della piattaforma.", "error")
+        return
+    log_event(db, who, "elenco palestre caricato (%d nuove, %d aggiornate)" % (res["inserite"], res["aggiornate"]))
+    flash("Elenco palestre caricato: %d nuove, %d aggiornate." % (res["inserite"], res["aggiornate"]), "ok")
 
 
 # ----------------------------------------------------------------------------- attività

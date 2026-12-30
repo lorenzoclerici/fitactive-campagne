@@ -42,10 +42,10 @@
     {% if can_delete %}
       <button class="btn ghost" type="submit" name="action" value="delete" onclick="return confirm('Eliminare questa campagna? Su Meta non è stato creato nulla di reale.')">Elimina</button>
     {% endif %}
-    <span class="small muted" id="liveinfo">{% if running %}Operazione in corso…{% endif %}</span>
+    <span class="small muted" id="liveinfo">{% if running %}Operazione in corso…{% if hosted %} Tieni aperta questa pagina finché ha finito.{% endif %}{% endif %}</span>
   </div>
 
-  <div class="card tablewrap" style="padding:8px 8px 0" id="live" data-url="{{ url_for('views.campaign_status', cid=c.id) }}" data-running="{{ 1 if running else 0 }}">
+  <div class="card tablewrap" style="padding:8px 8px 0" id="live" data-url="{{ url_for('views.campaign_status', cid=c.id) }}" data-running="{{ 1 if running else 0 }}" data-drive="{{ 1 if hosted else 0 }}" data-step="{{ url_for('views.campaign_advance', cid=c.id) }}">
   <table>
     <thead><tr><th><input type="checkbox" id="selall" title="Seleziona tutto"></th><th>Palestra</th><th>Account · Pagina · Modulo</th><th>Stato</th><th>Dettagli</th></tr></thead>
     <tbody>

@@ -22,7 +22,7 @@
 
 <div class="card">
   <h2>Collegamento a Meta</h2>
-  <p>Token: {% if token_present %}<span class="chip ok">presente in .env</span>{% else %}<span class="chip bad">mancante</span>{% endif %}
+  <p>Token: {% if token_present %}<span class="chip ok">presente{{ ' nelle variabili di ambiente' if hosted else ' in .env' }}</span>{% else %}<span class="chip bad">mancante</span>{% endif %}
     · versione API: <code>{{ api_version }}</code>. Il token non viene mai mostrato né salvato nel database.</p>
   <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="check_token">
     <button class="btn ghost" type="submit">Verifica il token con Meta</button></form>
@@ -62,8 +62,20 @@
 
 <div class="card">
   <h2>Dati delle palestre</h2>
-  <p>Pagina, Instagram, account e targeting sono stati letti dai vostri file e da Meta. Se il file dati viene rigenerato, puoi ricaricarlo qui: gli ID modulo e le note non vengono toccati.</p>
+  <p>Palestre nella piattaforma: <b>{{ n_gyms }}</b>. Pagina, Instagram, account e targeting sono stati letti dai vostri file e da Meta.</p>
+  {% if not hosted %}
+  <p>Se il file dati viene rigenerato, puoi ricaricarlo qui: gli ID modulo e le note non vengono toccati.</p>
   <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reload_seed">
     <button class="btn ghost" type="submit">Ricarica i dati delle palestre</button></form>
+  {% elif can_import %}
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="upload_seed">
+    <div class="field"><label for="seed">Carica l'elenco palestre (file <code>seed_gyms.json</code>, nella cartella <code>data</code> del progetto)</label>
+      <input id="seed" name="seed" type="file" accept="application/json,.json" required></div>
+    <button class="btn" type="submit">Carica l'elenco</button>
+  </form>
+  {% else %}
+  <p class="small muted">L'elenco è già caricato. Per aggiornarlo aggiungi su Vercel la variabile <code>ALLOW_GYM_IMPORT</code> con valore <code>1</code>, ripubblica e poi toglila.</p>
+  {% endif %}
 </div>
 {% endblock %}

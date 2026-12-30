@@ -1,11 +1,18 @@
-"""Protezioni di base. Non c'è accesso con utente e password: la piattaforma è per l'uso interno dell'agenzia,
-in locale (127.0.0.1). Restano la protezione CSRF e il controllo dell'indirizzo con cui viene aperta."""
+"""Protezioni di base. Non ci sono utenti e password.
+
+In locale (run.py) la piattaforma risponde solo se aperta da 127.0.0.1/localhost.
+Online (index.py, Vercel) entra chi ha il LINK DI ACCESSO: https://<sito>/entra/<ACCESS_KEY>. Chi conosce solo
+l'indirizzo del sito non vede nulla. Cambiando ACCESS_KEY il vecchio link smette di funzionare per tutti.
+In entrambi i casi resta la protezione CSRF."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import secrets
 
-from flask import Blueprint, abort, current_app, request, session
+from flask import Blueprint, abort, current_app, redirect, request, session
+
+from . import db
 
 bp = Blueprint("auth", __name__)
 
@@ -28,25 +35,63 @@ def login_required(view):
     return view
 
 
+def _fingerprint(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def _closed(title: str, lines: list, code: int):
+    # senza i «context processor»: a chi non ha il link non si fa nemmeno una lettura dal database
+    return current_app.jinja_env.get_template("closed.html").render(title=title, lines=lines), code
+
+
 @bp.app_context_processor
 def inject():
-    return {"csrf_token": csrf_token, "user": OPERATOR}
+    return {"csrf_token": csrf_token, "user": OPERATOR, "hosted": current_app.config["HOSTED"]}
 
 
 @bp.before_app_request
 def guard():
-    if request.endpoint in (None, "static"):
+    if request.endpoint == "static":
         return
-    # Senza login, chiunque raggiunga il server può agire: per questo risponde solo se aperto da 127.0.0.1/localhost
-    # (protegge anche da pagine web esterne che provano a usare la piattaforma dal tuo browser).
-    allowed = current_app.config.get("ALLOWED_HOSTS") or LOCAL_HOSTS
-    if request.host.split(":")[0] not in allowed:
-        abort(400, "Indirizzo non consentito: apri la piattaforma da http://127.0.0.1:5051")
+    cfg = current_app.config
+    if cfg["HOSTED"]:
+        problems = cfg["SETUP_PROBLEMS"]
+        if problems:
+            return _closed("Piattaforma non ancora configurata", problems, 503)
+        if request.endpoint == "auth.enter":
+            return
+        if session.get("access") != _fingerprint(cfg["ACCESS_KEY"]):
+            return _closed("Serve il link di accesso",
+                           ["Apri la piattaforma dal link completo che ti hanno condiviso."], 403)
+        try:
+            db.ensure_ready(current_app)
+        except db.DBError as exc:
+            return _closed("Database non raggiungibile", [str(exc)], 503)
+    else:
+        if request.endpoint is None:
+            return
+        # Senza login, chiunque raggiunga il server può agire: per questo risponde solo se aperto da 127.0.0.1/localhost
+        # (protegge anche da pagine web esterne che provano a usare la piattaforma dal tuo browser).
+        if request.host.split(":")[0] not in LOCAL_HOSTS:
+            abort(400, "Indirizzo non consentito: apri la piattaforma da http://127.0.0.1:5051")
     if request.method == "POST":
-        sent = (request.form.get("_csrf", "") or request.headers.get("X-CSRF", "")).encode("utf-8", "ignore")
+        sent = (request.headers.get("X-CSRF", "") or request.form.get("_csrf", "")).encode("utf-8", "ignore")
         expected = session.get("_csrf")
         if not expected or not hmac.compare_digest(sent, expected.encode()):
             abort(400, "Sessione scaduta o richiesta non valida: ricarica la pagina e riprova.")
+
+
+@bp.route("/entra/<key>")
+def enter(key):
+    cfg = current_app.config
+    if not cfg["HOSTED"]:
+        abort(404)
+    if not hmac.compare_digest(key.encode("utf-8"), cfg["ACCESS_KEY"].encode("utf-8")):
+        return _closed("Link non valido", ["Il link è sbagliato o non è più attivo. Chiedi quello aggiornato."], 403)
+    session.clear()
+    session["access"] = _fingerprint(cfg["ACCESS_KEY"])
+    session.permanent = True
+    return redirect("/")
 
 
 @bp.after_app_request
@@ -54,4 +99,8 @@ def security_headers(resp):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
+    if current_app.config["HOSTED"]:
+        resp.headers.setdefault("X-Robots-Tag", "noindex, nofollow")
+        if request.endpoint != "static":
+            resp.headers["Cache-Control"] = "private, no-store"
     return resp

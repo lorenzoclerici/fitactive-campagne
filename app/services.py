@@ -4,10 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import re
-import sys
-import threading
 import time
-import traceback
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -15,8 +12,9 @@ from zoneinfo import ZoneInfo
 
 from flask import Flask
 
+from . import jobs, storage
 from . import meta as metamod
-from .db import connect, get_settings, gym_dict, log_event, now_iso
+from .db import get_db, get_settings, gym_dict, log_event, now_iso
 
 # ----------------------------------------------------------------------------- regole fisse
 CTA_CHOICES = [
@@ -198,7 +196,8 @@ def clean_targeting(t: dict):
     return t, removed
 
 
-def preflight(gym: dict, params: dict, simulated: bool, uploads: Path) -> list:
+def preflight(gym: dict, params: dict, simulated: bool, uploads: Path, available=None) -> list:
+    """available: nomi dei file presenti, se già noti (online si evita di scaricarli solo per controllare)."""
     problems = []
     if gym["standby"]:
         problems.append("Palestra in stand-by: %s" % (gym["standby_reason"] or "non disponibile"))
@@ -219,7 +218,7 @@ def preflight(gym: dict, params: dict, simulated: bool, uploads: Path) -> list:
         who = "" if len(ads) == 1 else "Inserzione %d: " % (i + 1)
         for kind in ("feed", "story"):
             f = (ad.get("images") or {}).get(kind)
-            if not f or not (uploads / f["file"]).exists():
+            if not f or not (f["file"] in available if available is not None else (uploads / f["file"]).exists()):
                 problems.append("%sManca la grafica %s" % (who, "Feed" if kind == "feed" else "Storie"))
     return problems
 
@@ -370,9 +369,14 @@ def verify_creative(client, creative_id: str, form_id: str) -> list:
                   if (v or {}).get("enroll_status") == "OPT_IN" and (wanted.get(k) or {}).get("enroll_status") != "OPT_IN")
 
 
-def create_draft(conn, item_id: int, client, uploads: Path) -> None:
+def create_draft(conn, item_id: int, client, uploads: Path, deadline: float | None = None) -> None:
     """Crea (o completa) campagna, gruppo e, per ogni inserzione, creatività e inserzione, tutto in PAUSA.
-    Tutte le inserzioni stanno nello stesso gruppo. Riprendibile dopo un errore: ricrea solo ciò che manca."""
+    Tutte le inserzioni stanno nello stesso gruppo. Riprendibile dopo un errore: ricrea solo ciò che manca.
+    deadline (orologio monotono): oltre quell'istante non inizia altre richieste e solleva jobs.Postpone."""
+    def in_time():
+        if deadline is not None and time.monotonic() > deadline:
+            raise jobs.Postpone()
+
     item = conn.execute("SELECT * FROM campaign_items WHERE id=?", (item_id,)).fetchone()
     camp = conn.execute("SELECT * FROM campaigns WHERE id=?", (item["campaign_id"],)).fetchone()
     gym = gym_dict(conn.execute("SELECT * FROM gyms WHERE id=?", (item["gym_id"],)).fetchone())
@@ -413,6 +417,7 @@ def create_draft(conn, item_id: int, client, uploads: Path) -> None:
     searched = name          # cosa cercare in Ads Manager se l'esito di una scrittura è incerto
     try:
         if not simulated:
+            in_time()
             acct = client.get("act_%s" % acc, fields="currency,account_status")
             if acct.get("currency") != "EUR":
                 raise ValueError("la valuta dell'account è %s: il budget è calcolato in euro" % acct.get("currency"))
@@ -428,16 +433,19 @@ def create_draft(conn, item_id: int, client, uploads: Path) -> None:
             for kind in ("feed", "story"):
                 if "hash_" + kind not in slot:
                     step = label("immagini", i)
+                    in_time()
                     slot["hash_" + kind] = client.upload_image(acc, str(uploads / ad["images"][kind]["file"]))
                     _save(conn, item_id, meta_json=json.dumps(ids))
         step = "campagna"
         if "campaign_id" not in ids:
+            in_time()
             sent["campagna"] = payload_campaign(name, params, settings)
             ids["campaign_id"] = client.post("act_%s/campaigns" % acc, **sent["campagna"])["id"]
             ids["budget_level"] = settings["budget_level"]
             _save(conn, item_id, meta_json=json.dumps(ids), payload_json=json.dumps(sent, ensure_ascii=False))
         step = "gruppo di inserzioni"
         if "adset_id" not in ids:
+            in_time()
             sent["gruppo_inserzioni"] = payload_adset(name, ids["campaign_id"], gym, params, settings)
             ids["adset_id"] = client.post("act_%s/adsets" % acc, **sent["gruppo_inserzioni"])["id"]
             _save(conn, item_id, meta_json=json.dumps(ids), payload_json=json.dumps(sent, ensure_ascii=False))
@@ -449,22 +457,26 @@ def create_draft(conn, item_id: int, client, uploads: Path) -> None:
             ckey, akey = _pk("creativita", i, n), _pk("inserzione", i, n)
             step = label("creatività", i)
             if "creative_id" not in slot:
+                in_time()
                 sent[ckey] = payload_creative(aname, gym, ad, settings, form_id, slot["hash_feed"], slot["hash_story"])
                 slot["creative_id"] = client.post("act_%s/adcreatives" % acc, **sent[ckey])["id"]
                 _save(conn, item_id, meta_json=json.dumps(ids), payload_json=json.dumps(sent, ensure_ascii=False))
             step = label("verifica della creatività", i)
             if not simulated and "creative_checked" not in slot:
+                in_time()
                 extra = verify_creative(client, slot["creative_id"], form_id)
                 slot["creative_checked"] = True
-                if extra:
-                    notes.append("Attenzione%s: Meta ha lasciato attive queste opzioni automatiche: %s." % (
-                        "" if n == 1 else " (inserzione %d)" % (i + 1), ", ".join(extra)))
+                if extra:          # salvato con l'inserzione: resta anche se la creazione continua in un'altra richiesta
+                    slot["warning"] = "Attenzione%s: Meta ha lasciato attive queste opzioni automatiche: %s." % (
+                        "" if n == 1 else " (inserzione %d)" % (i + 1), ", ".join(extra))
                 _save(conn, item_id, meta_json=json.dumps(ids))
             step = label("inserzione", i)
             if "ad_id" not in slot:
+                in_time()
                 sent[akey] = payload_ad(aname, ids["adset_id"], slot["creative_id"])
                 slot["ad_id"] = client.post("act_%s/ads" % acc, **sent[akey])["id"]
                 _save(conn, item_id, meta_json=json.dumps(ids), payload_json=json.dumps(sent, ensure_ascii=False))
+        notes += [a["warning"] for a in ids["ads"] if "warning" in a]
         _, _, shift_note = schedule(params, settings)
         if shift_note:
             notes.append(shift_note)
@@ -544,86 +556,94 @@ def sync_status(conn, item_id: int, client) -> None:
     _save(conn, item_id, status=status, error="", note=summary)
 
 
-# ----------------------------------------------------------------------------- lavoro in background
-_running: set = set()
-_lock = threading.Lock()
+# ----------------------------------------------------------------------------- coda dei lavori
+JOB = "campagna"
 
 
 def make_client(app: Flask, settings: dict):
     if settings["mode"] == "reale":
         env = metamod.read_env(app.config["ROOT"])
+        limits = {"rate_waits": (30,), "timeout": 60} if app.config["HOSTED"] else {}
         return metamod.MetaClient(env.get("META_ACCESS_TOKEN", "").strip(),
-                                  env.get("META_API_VERSION") or metamod.DEFAULT_API_VERSION)
+                                  env.get("META_API_VERSION") or metamod.DEFAULT_API_VERSION, **limits)
     return metamod.SimClient()
 
 
 def start_job(app: Flask, campaign_id: int, item_ids: list, action: str, user: str) -> bool:
-    with _lock:
-        if campaign_id in _running:
-            return False
-        _running.add(campaign_id)
-    threading.Thread(target=_run, args=(app, campaign_id, item_ids, action, user), daemon=True).start()
+    conn = get_db()
+    settings = get_settings(conn)
+    if not jobs.enqueue(conn, JOB, campaign_id, item_ids, action, settings["mode"], user):
+        return False
+    marks = ",".join("?" * len(item_ids))
+    names = [r["name"] for r in conn.execute(
+        "SELECT g.name FROM campaign_items i JOIN gyms g ON g.id=i.gym_id WHERE i.id IN (%s)" % marks, item_ids)]
+    camp = conn.execute("SELECT params_json FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
+    cparams = json.loads(camp["params_json"]) if camp else {}
+    n_ads = len(get_ads(cparams)) if camp else 1
+    # Il registro si scrive PRIMA di iniziare: se qualcosa si interrompe resta comunque traccia.
+    log_event(conn, user, "campagna #%d: INIZIO %s (%s, %d palestre, %d %s ciascuna, € %s al giorno per palestra)" % (
+        campaign_id, ACTION_LABEL[action], "reale" if settings["mode"] == "reale" else "simulazione", len(item_ids),
+        n_ads, "inserzione" if n_ads == 1 else "inserzioni", cparams.get("budget_eur", "?")),
+        "Palestre: " + ", ".join(names))
+    if action == "create":
+        conn.execute("UPDATE campaign_items SET status='creazione', updated_at=? WHERE id IN (%s)" % marks,
+                     (now_iso(), *item_ids))
+        conn.commit()
+    jobs.launch(app, JOB, campaign_id)
     return True
 
 
 def is_running(campaign_id: int) -> bool:
-    with _lock:
-        return campaign_id in _running
+    return jobs.running(get_db(), JOB, campaign_id)
 
 
-def _run(app: Flask, campaign_id: int, item_ids: list, action: str, user: str) -> None:
-    try:
-        with app.app_context():
-            conn = connect()
-            try:
-                settings = get_settings(conn)
-                real = settings["mode"] == "reale"
-                names = [r["name"] for r in conn.execute(
-                    "SELECT g.name FROM campaign_items i JOIN gyms g ON g.id=i.gym_id WHERE i.id IN (%s)" %
-                    ",".join("?" * len(item_ids)), item_ids)]
-                camp = conn.execute("SELECT params_json FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
-                cparams = json.loads(camp["params_json"]) if camp else {}
-                budget = cparams.get("budget_eur", "?")
-                n_ads = len(get_ads(cparams)) if camp else 1
-                # Il registro si scrive PRIMA di iniziare: se qualcosa si interrompe resta comunque traccia.
-                log_event(conn, user, "campagna #%d: INIZIO %s (%s, %d palestre, %d %s ciascuna, € %s al giorno per palestra)" % (
-                    campaign_id, ACTION_LABEL[action], "reale" if real else "simulazione", len(item_ids),
-                    n_ads, "inserzione" if n_ads == 1 else "inserzioni", budget),
-                    "Palestre: " + ", ".join(names))
-                try:
-                    client = make_client(app, settings)
-                except metamod.MetaError as exc:
-                    for iid in item_ids:
-                        _save(conn, iid, status="errore", error=str(exc))
-                    return
-                uploads = app.config["UPLOADS"]
-                if action == "create":
-                    for iid in item_ids:
-                        _save(conn, iid, status="creazione")
-                for iid in item_ids:
-                    try:
-                        if action == "create":
-                            create_draft(conn, iid, client, uploads)
-                        elif action == "publish":
-                            set_delivery(conn, iid, client, "ACTIVE")
-                        elif action == "pause":
-                            set_delivery(conn, iid, client, "PAUSED")
-                        elif action == "sync":
-                            sync_status(conn, iid, client)
-                    except Exception as exc:  # noqa: BLE001 - nessun elemento deve restare bloccato «in corso»
-                        traceback.print_exc(file=sys.stderr)
-                        _save(conn, iid, status="errore", error="Errore imprevisto: %s: %s" % (type(exc).__name__, exc))
-                    time.sleep(0.5 if not client.simulated else 0.15)
-                log_event(conn, user, "campagna #%d: FINE %s" % (campaign_id, ACTION_LABEL[action]))
-            finally:
-                conn.close()
-    finally:
-        with _lock:
-            _running.discard(campaign_id)
+class _CampaignJob:
+    def run(self, app, conn, row, settings, deadline):
+        item_id, action = row["item_id"], row["action"]
+        try:
+            client = make_client(app, settings)
+        except metamod.MetaError as exc:
+            _save(conn, item_id, status="errore", error=str(exc))
+            return
+        if action == "create":
+            camp = conn.execute("SELECT params_json FROM campaigns WHERE id=?", (row["ref_id"],)).fetchone()
+            storage.ensure(conn, storage.campaign_files(get_ads(json.loads(camp["params_json"]))))
+            create_draft(conn, item_id, client, app.config["UPLOADS"], deadline)
+        elif action == "publish":
+            set_delivery(conn, item_id, client, "ACTIVE")
+        elif action == "pause":
+            set_delivery(conn, item_id, client, "PAUSED")
+        elif action == "sync":
+            sync_status(conn, item_id, client)
+
+    def failed(self, conn, row, exc):
+        _save(conn, row["item_id"], status="errore", error="Errore imprevisto: %s: %s" % (type(exc).__name__, exc))
+
+    def abandon(self, conn, row, reason):
+        action = row["action"]
+        if reason == "interrotta":
+            _save(conn, row["item_id"], status="errore",
+                  error="Interrotta dal server a metà: usa «Verifica stato su Meta» o controlla in Ads Manager, poi riprova.")
+            return
+        why = ("la modalità (simulazione/reale) è cambiata nel frattempo" if reason == "modo"
+               else "la pagina è stata chiusa prima che toccasse a questa palestra")
+        head = {"create": "Bozza non creata", "publish": "NON pubblicata", "pause": "PAUSA NON ESEGUITA",
+                "sync": "Stato non verificato"}[action]
+        extra = {"error": "%s: %s. Premi di nuovo il pulsante." % (head, why)}
+        if action == "create":
+            extra["status"] = "errore"
+        _save(conn, row["item_id"], **extra)
+
+    def finished(self, conn, row):
+        log_event(conn, row["user"], "campagna #%d: FINE %s" % (row["ref_id"], ACTION_LABEL[row["action"]]))
+
+
+jobs.register(JOB, _CampaignJob())
 
 
 def recover_interrupted(conn) -> None:
-    """Se il server si è riavviato a metà lavoro, segna gli elementi rimasti in corso come interrotti."""
+    """Solo in locale: se il server si è riavviato a metà lavoro, segna gli elementi rimasti in corso come interrotti."""
+    conn.execute("DELETE FROM queue")
     conn.execute("UPDATE campaign_items SET status='errore', "
                  "error='Interrotta da un riavvio: usa «Verifica stato su Meta» o riprova.' "
                  "WHERE status IN ('creazione','pubblicazione')")

@@ -8,16 +8,13 @@ from __future__ import annotations
 
 import json
 import re
-import sys
-import threading
-import time
-import traceback
 import unicodedata
 
 from flask import Flask
 
+from . import jobs
 from . import meta as metamod
-from .db import connect, get_settings, log_event, now_iso, set_setting
+from .db import get_db, get_settings, gym_dict, log_event, now_iso, set_setting
 
 # ----------------------------------------------------------------------------- definizione
 QUESTION_TYPES = [
@@ -193,23 +190,28 @@ def create_form(client, gym: dict, spec: dict) -> dict:
     return {"form_id": form_id, "adopted": False, "simulated": False, "payload": body, "note": note}
 
 
-# ----------------------------------------------------------------------------- lavoro in background
-_lock = threading.Lock()
-_running = False
+# ----------------------------------------------------------------------------- coda dei lavori
+JOB = "moduli"
 
 
 def is_running() -> bool:
-    with _lock:
-        return _running
+    return jobs.running(get_db(), JOB, 0)
 
 
 def start_job(app: Flask, gym_ids: list, user: str) -> bool:
-    global _running
-    with _lock:
-        if _running:
-            return False
-        _running = True
-    threading.Thread(target=_run, args=(app, gym_ids, user), daemon=True).start()
+    conn = get_db()
+    settings = get_settings(conn)
+    if not jobs.enqueue(conn, JOB, 0, gym_ids, "create", settings["mode"], user):
+        return False
+    names = [r["name"] for r in conn.execute(
+        "SELECT name FROM gyms WHERE id IN (%s) ORDER BY name COLLATE NOCASE" % ",".join("?" * len(gym_ids)), gym_ids)]
+    for gym_id in gym_ids:
+        _set(conn, gym_id, status="creazione", error="", note="", form_id="")
+    # Il registro si scrive PRIMA di iniziare.
+    log_event(conn, user, "moduli: INIZIO creazione (%s, %d Pagine, modulo «%s»)" % (
+        "reale" if settings["mode"] == "reale" else "simulazione", len(gym_ids), get_spec(settings)["name"]),
+        "Palestre: " + ", ".join(names))
+    jobs.launch(app, JOB, 0)
     return True
 
 
@@ -221,61 +223,46 @@ def _set(conn, gym_id: int, **cols) -> None:
     conn.commit()
 
 
-def _run(app: Flask, gym_ids: list, user: str) -> None:
-    global _running
-    try:
-        with app.app_context():
-            from .db import gym_dict
-            from .services import make_client
-            conn = connect()
-            try:
-                settings = get_settings(conn)
-                spec = get_spec(settings)
-                real = settings["mode"] == "reale"
-                gyms = [gym_dict(r) for r in conn.execute(
-                    "SELECT * FROM gyms WHERE id IN (%s) ORDER BY name COLLATE NOCASE" % ",".join("?" * len(gym_ids)), gym_ids)]
-                for g in gyms:
-                    _set(conn, g["id"], status="creazione", error="", note="", form_id="")
-                # Il registro si scrive PRIMA di iniziare.
-                log_event(conn, user, "moduli: INIZIO creazione (%s, %d Pagine, modulo «%s»)" % (
-                    "reale" if real else "simulazione", len(gyms), spec["name"]), "Palestre: " + ", ".join(g["name"] for g in gyms))
-                try:
-                    client = make_client(app, settings)
-                except metamod.MetaError as exc:
-                    for g in gyms:
-                        _set(conn, g["id"], status="errore", error=str(exc))
-                    return
-                for g in gyms:
-                    try:
-                        fresh = conn.execute("SELECT form_id FROM gyms WHERE id=?", (g["id"],)).fetchone()
-                        if fresh["form_id"]:
-                            _set(conn, g["id"], status="errore", error="Questa palestra ha già un ID modulo: non ne creo un altro.")
-                            continue
-                        res = create_form(client, g, spec)
-                        if res["simulated"]:
-                            _set(conn, g["id"], status="simulato", note=res["note"])
-                            continue
-                        conn.execute("UPDATE gyms SET form_id=?, updated_at=? WHERE id=?", (res["form_id"], now_iso(), g["id"]))
-                        conn.commit()
-                        log_event(conn, user, "modulo %s per %s: ID %s" % ("collegato (già esistente)" if res["adopted"] else "creato", g["name"], res["form_id"]),
-                                  "Nome modulo: %s" % res["payload"]["name"])
-                        _set(conn, g["id"], status="adottato" if res["adopted"] else "creato", form_id=res["form_id"], note=res["note"])
-                    except (metamod.MetaError, ValueError) as exc:
-                        msg = str(exc)
-                        if getattr(exc, "ambiguous", False):
-                            msg += (" — Esito incerto: il modulo potrebbe essere stato creato. Controlla tra i moduli della Pagina "
-                                    "(nome «%s»); riprovando, se esiste già verrà collegato senza crearne un altro." % spec["name"])
-                        _set(conn, g["id"], status="errore", error=msg)
-                    except Exception as exc:  # noqa: BLE001 - nessuna palestra deve restare «in corso»
-                        traceback.print_exc(file=sys.stderr)
-                        _set(conn, g["id"], status="errore", error="Errore imprevisto: %s: %s" % (type(exc).__name__, exc))
-                    time.sleep(0.5 if not getattr(client, "simulated", False) else 0.1)
-                log_event(conn, user, "moduli: FINE creazione")
-            finally:
-                conn.close()
-    finally:
-        with _lock:
-            _running = False
+class _FormsJob:
+    def run(self, app, conn, row, settings, deadline):
+        from .services import make_client
+        g = gym_dict(conn.execute("SELECT * FROM gyms WHERE id=?", (row["item_id"],)).fetchone())
+        spec = get_spec(settings)
+        try:
+            client = make_client(app, settings)
+            if g["form_id"]:
+                _set(conn, g["id"], status="errore", error="Questa palestra ha già un ID modulo: non ne creo un altro.")
+                return
+            res = create_form(client, g, spec)
+            if res["simulated"]:
+                _set(conn, g["id"], status="simulato", note=res["note"])
+                return
+            conn.execute("UPDATE gyms SET form_id=?, updated_at=? WHERE id=?", (res["form_id"], now_iso(), g["id"]))
+            conn.commit()
+            log_event(conn, row["user"], "modulo %s per %s: ID %s" % (
+                "collegato (già esistente)" if res["adopted"] else "creato", g["name"], res["form_id"]),
+                "Nome modulo: %s" % res["payload"]["name"])
+            _set(conn, g["id"], status="adottato" if res["adopted"] else "creato", form_id=res["form_id"], note=res["note"])
+        except (metamod.MetaError, ValueError) as exc:
+            msg = str(exc)
+            if getattr(exc, "ambiguous", False):
+                msg += (" — Esito incerto: il modulo potrebbe essere stato creato. Controlla tra i moduli della Pagina "
+                        "(nome «%s»); riprovando, se esiste già verrà collegato senza crearne un altro." % spec["name"])
+            _set(conn, g["id"], status="errore", error=msg)
+
+    def failed(self, conn, row, exc):
+        _set(conn, row["item_id"], status="errore", error="Errore imprevisto: %s: %s" % (type(exc).__name__, exc))
+
+    def abandon(self, conn, row, reason):
+        why = {"interrotta": "Interrotta dal server", "modo": "Non eseguita: la modalità è cambiata",
+               "ferma": "Non eseguita: la pagina è stata chiusa prima che toccasse a questa palestra"}[reason]
+        _set(conn, row["item_id"], status="errore", error="%s. Riprova (se il modulo esiste già verrà collegato)." % why)
+
+    def finished(self, conn, row):
+        log_event(conn, row["user"], "moduli: FINE creazione")
+
+
+jobs.register(JOB, _FormsJob())
 
 
 def recover_interrupted(conn) -> None:

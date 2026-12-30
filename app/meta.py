@@ -9,6 +9,7 @@ import hashlib
 import http.client
 import json
 import mimetypes
+import os
 import secrets
 import socket
 import time
@@ -30,7 +31,8 @@ class MetaError(Exception):
 
 
 def read_env(root: Path) -> dict:
-    out: dict = {}
+    # online non c'è il file .env: i valori arrivano dalle variabili di ambiente del server
+    out: dict = {k: os.environ[k].strip() for k in ("META_ACCESS_TOKEN", "META_API_VERSION") if os.environ.get(k)}
     f = Path(root) / ".env"
     if f.exists():
         for line in f.read_text(encoding="utf-8").splitlines():
@@ -52,11 +54,14 @@ def _enc(v) -> str:
 class MetaClient:
     simulated = False
 
-    def __init__(self, token: str, version: str = DEFAULT_API_VERSION):
+    def __init__(self, token: str, version: str = DEFAULT_API_VERSION, rate_waits=(90, 180, 270), timeout: int = 90):
         if not token:
-            raise MetaError("Token Meta mancante: inseriscilo in .env (META_ACCESS_TOKEN).")
+            raise MetaError("Token Meta mancante (META_ACCESS_TOKEN): va in .env in locale, "
+                            "nelle variabili di ambiente del server online.")
         self._token = token
         self.version = version or DEFAULT_API_VERSION
+        # online ogni richiesta ha un tempo massimo: si aspetta meno quando Meta chiede una pausa
+        self.rate_waits, self.timeout = tuple(rate_waits), timeout
 
     # -- basso livello ---------------------------------------------------------
     def _request(self, method: str, path: str, params=None, fields=None, files=None):
@@ -82,7 +87,7 @@ class MetaClient:
                 headers["Content-Type"] = "application/x-www-form-urlencoded"
         req = urllib.request.Request(url, data=body, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=90) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 return json.load(resp)
         except urllib.error.HTTPError as exc:
             try:
@@ -102,12 +107,14 @@ class MetaClient:
                             ambiguous=(method == "POST")) from None
 
     def _with_retry(self, method, path, params=None, fields=None, files=None):
+        waited = 0
         for attempt in range(4):
             try:
                 return self._request(method, path, params, fields, files)
             except MetaError as exc:
-                if exc.rate_limited and attempt < 3:
-                    time.sleep(90 * (attempt + 1))   # limite di richieste di Meta: pausa e nuovo tentativo
+                if exc.rate_limited and waited < len(self.rate_waits) and attempt < 3:
+                    time.sleep(self.rate_waits[waited])   # limite di richieste di Meta: pausa e nuovo tentativo
+                    waited += 1
                     continue
                 if method == "GET" and exc.code is None and attempt < 2:
                     time.sleep(3 * (attempt + 1))    # letture: si può riprovare senza rischi
@@ -137,7 +144,7 @@ class MetaClient:
 
     def with_token(self, token: str) -> "MetaClient":
         """Stesso client con un altro token (es. quello di una Pagina). Il token resta solo in memoria."""
-        return MetaClient(token, self.version)
+        return MetaClient(token, self.version, self.rate_waits, self.timeout)
 
 
 class SimClient:

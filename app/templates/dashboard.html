@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Cruscotto{% endblock %}
 {% block content %}
+{% if hosted and not stats.totale %}
+<div class="flash warn">L'elenco delle palestre è vuoto: caricalo da <a href="{{ url_for('views.settings_page') }}">Impostazioni</a> → «Dati delle palestre».</div>
+{% endif %}
 <section class="hero">
   <h1>Campagne a modulo contatti</h1>
   <p>Carica la grafica, scrivi il testo e scegli le palestre. La piattaforma prepara tutto su Meta <b>in pausa</b>: tu controlli e premi <b>Pubblica</b>.</p>

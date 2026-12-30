@@ -75,14 +75,14 @@
 <form method="post" id="createform" data-mode="{{ app_settings.mode }}">
 <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="create">
 <input type="hidden" name="confirm_create" id="confirm_create" value="">
-<div class="card" id="formslive" data-url="{{ url_for('views.forms_status') }}" data-running="{{ 1 if running else 0 }}">
+<div class="card" id="formslive" data-url="{{ url_for('views.forms_status') }}" data-running="{{ 1 if running else 0 }}" data-drive="{{ 1 if hosted else 0 }}" data-step="{{ url_for('views.forms_advance') }}">
   <h2>2 · Crea il modulo sulle Pagine</h2>
   <p class="small">Si crea solo dove manca l'ID modulo. Le palestre che ce l'hanno già non si toccano. Usa il modello <b>salvato</b> qui sopra.</p>
   <div class="toolbar">
     <button class="btn" type="submit" id="btn-create" {{ 'disabled' if running }}>Crea il modulo sulle Pagine selezionate</button>
     <button type="button" class="btn ghost small" id="pickmissing">Seleziona tutte quelle senza modulo</button>
     <button type="button" class="btn ghost small" id="pickno">Nessuna</button>
-    <span class="small muted" id="formsinfo">{% if running %}Creazione in corso…{% endif %}</span>
+    <span class="small muted" id="formsinfo">{% if running %}Creazione in corso…{% if hosted %} Tieni aperta questa pagina finché ha finito.{% endif %}{% endif %}</span>
   </div>
   <div class="tablewrap" style="padding:0">
   <table>

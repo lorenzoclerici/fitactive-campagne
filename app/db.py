@@ -1,12 +1,16 @@
-"""Database SQLite: schema, impostazioni, registro attività e importazione delle palestre."""
+"""Database (SQLite in locale, Turso online): schema, impostazioni, registro attività e importazione delle palestre."""
 from __future__ import annotations
 
 import json
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from flask import current_app, g
+
+from . import turso
+from .turso import DBError  # noqa: F401 - usato da chi importa questo modulo
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS gyms (
@@ -82,6 +86,27 @@ CREATE TABLE IF NOT EXISTS audit_log (
     action TEXT NOT NULL,
     details TEXT NOT NULL DEFAULT ''
 );
+
+-- Lavori da fare su Meta, uno per palestra (creazione bozze, pubblicazione, pausa, verifica, moduli)
+CREATE TABLE IF NOT EXISTS queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    ref_id INTEGER NOT NULL,
+    item_id INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    user TEXT NOT NULL,
+    claimed_at REAL NOT NULL DEFAULT 0,
+    touched_at REAL NOT NULL,
+    UNIQUE(kind, item_id)
+);
+
+-- Grafiche caricate, usata solo online (in locale stanno in data/uploads)
+CREATE TABLE IF NOT EXISTS files (
+    name TEXT PRIMARY KEY,
+    data BLOB NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 # Valori di partenza delle impostazioni. Quelli lasciati vuoti vanno scelti da voi.
@@ -98,10 +123,13 @@ DEFAULT_SETTINGS = {
 
 
 def now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    # ora italiana anche quando il server sta altrove (online i server sono in UTC)
+    return datetime.now(ZoneInfo("Europe/Rome")).replace(tzinfo=None).isoformat(timespec="seconds")
 
 
 def connect(path: str | None = None) -> sqlite3.Connection:
+    if path is None and current_app.config.get("TURSO_URL"):
+        return turso.Connection(current_app.config["TURSO_URL"], current_app.config["TURSO_TOKEN"])
     conn = sqlite3.connect(path or current_app.config["DATABASE"], timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
@@ -123,15 +151,22 @@ def close_db(_exc=None) -> None:
 
 def init_app(app) -> None:
     app.teardown_appcontext(close_db)
+
+
+def ensure_ready(app) -> None:
+    """Crea le tabelle che mancano e i valori di partenza. Online viene fatto alla prima richiesta valida."""
+    if app.config.get("DB_READY"):
+        return
     with app.app_context():
         conn = connect()
         conn.executescript(SCHEMA)
-        for k, v in DEFAULT_SETTINGS.items():
-            conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
+        values = [x for pair in DEFAULT_SETTINGS.items() for x in pair]
+        conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES %s" % ",".join(["(?, ?)"] * len(DEFAULT_SETTINGS)), values)
         conn.commit()
         if conn.execute("SELECT COUNT(*) FROM gyms").fetchone()[0] == 0:
             sync_gyms_from_seed(conn, app.config["SEED_FILE"])
         conn.close()
+    app.config["DB_READY"] = True
 
 
 # ---------------------------------------------------------------- impostazioni
@@ -159,7 +194,10 @@ def sync_gyms_from_seed(conn: sqlite3.Connection, seed_file) -> dict:
     seed_file = Path(seed_file)
     if not seed_file.exists():
         return {"inserite": 0, "aggiornate": 0, "file": False}
-    data = json.loads(seed_file.read_text(encoding="utf-8"))
+    return sync_gyms(conn, json.loads(seed_file.read_text(encoding="utf-8")))
+
+
+def sync_gyms(conn: sqlite3.Connection, data: dict) -> dict:
     ins = upd = 0
     for g_ in data["gyms"]:
         row = {
