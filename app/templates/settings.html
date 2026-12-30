@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Impostazioni{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Impostazioni</h1><p>Le regole fisse delle campagne e il collegamento con Meta.</p></div></div>
+
+<div class="card">
+  <h2>Modalità di funzionamento</h2>
+  <p>Ora è attiva la modalità <b>{{ 'REALE' if app_settings.mode == 'reale' else 'SIMULAZIONE' }}</b>.
+    In simulazione la piattaforma fa tutti i passaggi ma <b>non scrive nulla su Meta</b>. In modalità reale crea davvero le bozze su Meta, sempre in pausa.</p>
+  {% if app_settings.mode == 'reale' %}
+    <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="mode"><input type="hidden" name="mode" value="simulazione">
+      <button class="btn dark" type="submit">Torna alla simulazione</button></form>
+  {% else %}
+    <form method="post" class="row c2" style="align-items:end">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="mode"><input type="hidden" name="mode" value="reale">
+      <div class="field" style="margin:0"><label for="confirm">Per passare alla modalità reale scrivi REALE</label><input id="confirm" name="confirm" type="text" autocomplete="off"></div>
+      <div><button class="btn danger" type="submit">Attiva modalità reale</button></div>
+    </form>
+    <p class="hint">Consiglio: prima di attivarla fai una prova su una sola palestra pilota.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Collegamento a Meta</h2>
+  <p>Token: {% if token_present %}<span class="chip ok">presente in .env</span>{% else %}<span class="chip bad">mancante</span>{% endif %}
+    · versione API: <code>{{ api_version }}</code>. Il token non viene mai mostrato né salvato nel database.</p>
+  <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="check_token">
+    <button class="btn ghost" type="submit">Verifica il token con Meta</button></form>
+</div>
+
+<div class="card">
+  <h2>Regole delle campagne</h2>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="save">
+    <div class="row c2">
+      <div class="field"><label for="budget_level">Il budget si imposta a livello di</label>
+        <select id="budget_level" name="budget_level">
+          <option value="campagna" {{ 'selected' if app_settings.budget_level == 'campagna' }}>Campagna (budget condiviso)</option>
+          <option value="gruppo" {{ 'selected' if app_settings.budget_level == 'gruppo' }}>Gruppo di inserzioni</option>
+        </select><div class="hint">Nelle campagne attuali ci sono entrambi i casi: 21 palestre a livello di campagna, 13 di gruppo.</div></div>
+      <div class="field"><label for="default_budget_eur">Budget giornaliero predefinito (€)</label>
+        <input id="default_budget_eur" name="default_budget_eur" type="text" value="{{ app_settings.default_budget_eur }}" placeholder="vuoto = lo indichi ogni volta">
+        <div class="hint">Nelle campagne attuali il valore più usato è 100 € al giorno.</div></div>
+    </div>
+    <div class="row c2">
+      <div class="field"><label for="max_budget_eur">Tetto massimo del budget giornaliero per palestra (€)</label>
+        <input id="max_budget_eur" name="max_budget_eur" type="text" value="{{ app_settings.max_budget_eur }}">
+        <div class="hint">Protezione contro errori di battitura: oltre questa cifra la piattaforma rifiuta la campagna.</div></div>
+      <div class="field"></div>
+    </div>
+    <div class="row c2">
+      <div class="field"><label for="default_cta">Pulsante predefinito</label>
+        <select id="default_cta" name="default_cta">{% for code, label in ctas %}<option value="{{ code }}" {{ 'selected' if app_settings.default_cta == code }}>{{ label }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="link_url">Link segnaposto dell'inserzione</label>
+        <input id="link_url" name="link_url" type="text" value="{{ app_settings.link_url }}"><div class="hint">Con i moduli contatti Meta richiede un link: nelle campagne attuali è http://fb.me/</div></div>
+    </div>
+    <div class="field"><label class="checkline"><input type="checkbox" name="append_gym_to_name" {{ 'checked' if app_settings.append_gym_to_name == '1' }}> Aggiungi sempre «- Nome palestra» al nome della campagna</label></div>
+    <p class="small muted">Fissi per tutte le campagne: obiettivo Contatti (modulo istantaneo), ottimizzazione «Generazione di contatti», strategia di offerta «costo più basso», creatività con grafica Feed e Storie, nessuna modifica automatica della grafica da parte di Meta.</p>
+    <button class="btn" type="submit">Salva impostazioni</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Dati delle palestre</h2>
+  <p>Pagina, Instagram, account e targeting sono stati letti dai vostri file e da Meta. Se il file dati viene rigenerato, puoi ricaricarlo qui: gli ID modulo e le note non vengono toccati.</p>
+  <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reload_seed">
+    <button class="btn ghost" type="submit">Ricarica i dati delle palestre</button></form>
+</div>
+{% endblock %}

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Cruscotto{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>Campagne a modulo contatti</h1>
+  <p>Carica la grafica, scrivi il testo e scegli le palestre. La piattaforma prepara tutto su Meta <b>in pausa</b>: tu controlli e premi <b>Pubblica</b>.</p>
+  <a class="btn" href="{{ url_for('views.campaign_new') }}">+ Nuova campagna</a>
+</section>
+
+<div class="grid g4" style="margin-bottom:22px">
+  <div class="stat"><div class="n">{{ stats.attive }}</div><div class="l">Palestre pronte a ricevere campagne</div></div>
+  <div class="stat"><div class="n">{{ stats.standby }}</div><div class="l">In stand-by (Pagina non ancora collegata)</div></div>
+  <div class="stat {{ 'bad' if stats.senza_modulo }}"><div class="n">{{ stats.senza_modulo }}</div>
+    <div class="l">Senza ID modulo{% if stats.senza_modulo %} · <a href="{{ url_for('views.gyms') }}">inseriscili</a> o <a href="{{ url_for('views.forms_page') }}">creali</a>{% endif %}</div></div>
+  <div class="stat {{ 'warn' if stats.da_verificare }}"><div class="n">{{ stats.da_verificare }}</div><div class="l">Con targeting da verificare</div></div>
+</div>
+
+{% if stats.senza_modulo and stats.modulo_suggerito %}
+<div class="flash warn">Per {{ stats.modulo_suggerito }} palestre ho trovato nell'ultima campagna un ID modulo possibile: lo vedi nella pagina <a href="{{ url_for('views.gyms') }}">Palestre</a>, ma resta solo un suggerimento finché non lo confermi.</div>
+{% endif %}
+
+<div class="card">
+  <h2>Ultime campagne</h2>
+  {% if campaigns %}
+  <div class="tablewrap"><table>
+    <thead><tr><th>Campagna</th><th>Creata</th><th>Palestre</th><th>Bozze</th><th>Attive</th><th>Errori</th></tr></thead>
+    <tbody>
+    {% for c in campaigns %}
+      <tr><td><a href="{{ url_for('views.campaign_detail', cid=c.id) }}"><b>{{ c.name }}</b></a></td><td>{{ c.created_at|dt }}</td><td>{{ c.n }}</td>
+          <td>{% if c.n_bozza %}<span class="chip bozza">{{ c.n_bozza }}</span>{% else %}–{% endif %}</td>
+          <td>{% if c.n_attive %}<span class="chip attiva">{{ c.n_attive }}</span>{% else %}–{% endif %}</td>
+          <td>{% if c.n_errori %}<span class="chip errore">{{ c.n_errori }}</span>{% else %}–{% endif %}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% else %}
+    <p>Nessuna campagna ancora. Inizia da <a href="{{ url_for('views.campaign_new') }}">una nuova campagna</a>.</p>
+  {% endif %}
+</div>
+{% endblock %}

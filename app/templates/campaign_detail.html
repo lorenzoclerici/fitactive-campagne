@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}{{ c.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><p><a href="{{ url_for('views.campaigns') }}">← Campagne</a></p><h1>{{ c.name }}</h1>
+    <p>Preparata il {{ c.created_at|dt }} · {{ items|length }} palestre · {{ ads|length }} {{ 'inserzione' if ads|length == 1 else 'inserzioni' }} per palestra, nello stesso gruppo · budget giornaliero € {{ params.budget_eur }} per palestra (totale € {{ '%.2f'|format(totals.budget) }}/giorno)</p></div>
+</div>
+
+{% for ad in ads %}
+<div class="card">
+  {% if ads|length > 1 %}<h2>Inserzione {{ loop.index }}{% if ad.name %} · {{ ad.name }}{% endif %}</h2>{% endif %}
+  <div class="grid g2">
+    <div>
+      <table><tbody>
+        {% if loop.first %}<tr><th>Periodo</th><td>{{ params.start|dt }} → {{ params.end|dt }}</td></tr>{% endif %}
+        <tr><th>Pulsante</th><td>{{ CTA_LABEL.get(ad.cta, ad.cta) }}</td></tr>
+        <tr><th>Titolo</th><td>{{ ad.title or '–' }}</td></tr>
+        <tr><th>Descrizione</th><td>{{ ad.description or '–' }}</td></tr>
+        <tr><th>Testo</th><td style="white-space:pre-wrap">{{ ad.body }}</td></tr>
+      </tbody></table>
+    </div>
+    <div class="thumbs">
+      {% for kind, label in (('feed', 'Feed'), ('story', 'Storie')) %}
+        {% if ad.images.get(kind) %}<div><img src="{{ url_for('views.media', name=ad.images[kind].file) }}" alt="Grafica {{ label }}"><div class="small muted">{{ label }} · {{ ad.images[kind].w }}×{{ ad.images[kind].h }}</div></div>{% endif %}
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endfor %}
+
+{% if sim_banner %}
+<div class="flash warn"><b>Questa è una prova in simulazione:</b> le bozze qui sotto NON esistono su Meta (gli ID sono finti). Per crearle davvero passa alla modalità reale da <a href="{{ url_for('views.settings_page') }}">Impostazioni</a> e prepara una nuova campagna: questa si può eliminare.</div>
+{% endif %}
+<form method="post" action="{{ url_for('views.campaign_action', cid=c.id) }}" id="actform" data-mode="{{ settings.mode }}" data-budget="{{ params.budget_eur }}" data-ads="{{ ads|length }}">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="confirm_publish" id="confirm_publish" value="">
+  <div class="toolbar">
+    <button class="btn" type="submit" name="action" value="create" {{ 'disabled' if running }} title="Crea campagna, gruppo di inserzioni e {{ 'inserzione' if ads|length == 1 else 'tutte le inserzioni' }} su Meta, tutto in pausa">1 · Crea bozze su Meta (in pausa)</button>
+    <button class="btn dark" type="submit" name="action" value="publish" id="btn-publish" {{ 'disabled' if running }} title="Attiva le bozze selezionate">2 · Pubblica selezionate</button>
+    <button class="btn ghost" type="submit" name="action" value="pause" {{ 'disabled' if running }}>Metti in pausa</button>
+    <button class="btn ghost" type="submit" name="action" value="sync" {{ 'disabled' if running }} title="Rilegge da Meta lo stato reale di campagna, gruppo e {{ 'inserzione' if ads|length == 1 else 'inserzioni' }}">Verifica stato su Meta</button>
+    {% if can_delete %}
+      <button class="btn ghost" type="submit" name="action" value="delete" onclick="return confirm('Eliminare questa campagna? Su Meta non è stato creato nulla di reale.')">Elimina</button>
+    {% endif %}
+    <span class="small muted" id="liveinfo">{% if running %}Operazione in corso…{% endif %}</span>
+  </div>
+
+  <div class="card tablewrap" style="padding:8px 8px 0" id="live" data-url="{{ url_for('views.campaign_status', cid=c.id) }}" data-running="{{ 1 if running else 0 }}">
+  <table>
+    <thead><tr><th><input type="checkbox" id="selall" title="Seleziona tutto"></th><th>Palestra</th><th>Account · Pagina · Modulo</th><th>Stato</th><th>Dettagli</th></tr></thead>
+    <tbody>
+    {% for it in items %}
+      <tr data-id="{{ it.id }}">
+        <td><input type="checkbox" name="item" value="{{ it.id }}" class="itemcb"></td>
+        <td><b>{{ it.gym_name }}</b><br><small>{{ it.final_name }}</small>
+          {% if it.ad_names|length > 1 %}<ul class="adlist">{% for n in it.ad_names %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}</td>
+        <td class="small"><span class="chip {{ 'ok' if it.account_mode == 'principale' else 'warn' }}">{{ 'PRINCIPALE' if it.account_mode == 'principale' else 'Account proprio' }}</span><br>
+          {{ it.ad_account_name }}<br>{{ it.page_name }}<br>Modulo: {% if it.form_id %}<code>{{ it.form_id }}</code>{% else %}<span class="chip bad">manca</span>{% endif %}</td>
+        <td><span class="chip {{ it.status }}" data-role="status">{{ STATUS_LABEL.get(it.status, it.status) }}</span>
+          {% if it.simulated %}<span class="chip sim" data-role="sim">simulato</span>{% endif %}</td>
+        <td class="small" style="max-width:520px">
+          <div data-role="error" class="{{ 'flash error' if it.error }}" style="{{ '' if it.error else 'display:none' }};margin:0 0 6px">{{ it.error }}</div>
+          <div data-role="note" class="muted">{{ it.note }}</div>
+          {% for p in it.problems %}<div class="flash warn" style="margin:0 0 4px">{{ p }}</div>{% endfor %}
+          {% if it.summary %}<span class="muted">Raggio {{ it.summary.raggi_km|join(' + ') }} km · età {{ it.summary.eta[0] }}–{{ it.summary.eta[1] }}</span><br>{% endif %}
+          {% if it.manager_url %}<a href="{{ it.manager_url }}" target="_blank" rel="noopener">Apri in Ads Manager ↗</a><br>{% endif %}
+          {% if it.payload or it.preview %}
+          <details><summary>{{ 'Richieste inviate a Meta' if it.payload else 'Cosa verrà inviato a Meta' }}</summary>
+            <pre>{{ (it.payload or it.preview)|prettyjson }}</pre></details>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</form>
+{% endblock %}

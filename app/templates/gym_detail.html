@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}{{ g.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><p><a href="{{ url_for('views.gyms') }}">← Palestre</a></p><h1>{{ g.name }}</h1>
+    {% if g.standby %}<span class="chip stand">Stand-by</span> <span class="muted">{{ g.standby_reason }}</span>{% endif %}
+    {% if g.needs_review %}<span class="chip review">Targeting da verificare</span>{% endif %}</div>
+</div>
+
+<div class="grid g2">
+  <div class="card">
+    <h2>Collegamenti Meta</h2>
+    <table><tbody>
+      <tr><th>Pagina</th><td>{{ g.page_name or '–' }}<br><small>ID {{ g.page_id or '–' }}</small></td></tr>
+      <tr><th>Instagram</th><td>{{ ('@' ~ g.ig_username) if g.ig_username else '–' }}<br><small>ID {{ g.ig_id or '–' }}</small></td></tr>
+      <tr><th>Account</th><td>{{ g.ad_account_name or '–' }}<br><small>ID {{ g.ad_account_id or '–' }}</small><br>
+        <span class="chip {{ 'ok' if g.account_mode == 'principale' else 'warn' }}">{{ 'PRINCIPALE' if g.account_mode == 'principale' else 'Account proprio' }}</span>
+        {% if g.account_status %}<span class="chip {{ 'ok' if g.account_status == 'attivo' else 'bad' }}">{{ g.account_status }}</span>{% endif %}</td></tr>
+      <tr><th>Business Manager</th><td>{{ g.bm_name or '–' }}</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>Modulo e note</h2>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="field"><label for="form_id">ID del modulo contatti</label>
+        <input id="form_id" name="form_id" type="text" value="{{ g.form_id }}" inputmode="numeric" pattern="\d{8,20}" placeholder="solo cifre">
+        {% if g.form_id_suggested %}<div class="hint">Suggerito dall'ultima campagna: <code>{{ g.form_id_suggested }}</code> (pulsante {{ CTA_LABEL.get(g.cta_suggested, g.cta_suggested or '–') }})</div>{% endif %}</div>
+      <div class="field"><label for="notes">Note interne</label><textarea id="notes" name="notes" style="min-height:80px">{{ g.notes }}</textarea></div>
+      <div class="field"><label class="checkline"><input type="checkbox" name="active" {{ 'checked' if g.active }}> Palestra attiva nella piattaforma</label></div>
+      <button class="btn" type="submit">Salva</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Targeting</h2>
+  {% if g.summary %}
+    <p>Letto dal gruppo di inserzioni di riferimento <b>«{{ g.reference.adset_name }}»</b> ({{ g.reference.account_letto }}) e confrontato con il vostro file.</p>
+    {% set s = g.summary %}
+    <div class="grid g4" style="margin-bottom:12px">
+      <div><label>Zona</label>{{ s.punti }} punto/i · raggio {{ s.raggi_km|join(' + ') }} km</div>
+      <div><label>Età</label>{{ s.eta[0] }}–{{ s.eta[1] }}</div>
+      <div><label>Pubblico</label>{{ 'Advantage+ attivo' if s.advantage_audience else 'Advantage+ non attivo' }} · {{ 'con interessi' if s.interessi else 'senza interessi' }}</div>
+      <div><label>Posizionamenti</label>{{ s.posizionamenti }}</div>
+    </div>
+    {% if g.flags %}{% for f in g.flags %}<div class="flash warn">{{ f }}</div>{% endfor %}{% endif %}
+    {% if g.file.get('Note targettizzazione') %}<p class="small"><b>Nota nel file:</b> {{ g.file['Note targettizzazione'] }}</p>{% endif %}
+    <details><summary>Mostra il targeting completo che verrà inviato a Meta</summary><pre>{{ g.targeting|prettyjson }}</pre></details>
+  {% else %}
+    <p>Targeting non disponibile.{% if g.flags %} {{ g.flags|join(' · ') }}{% endif %}</p>
+  {% endif %}
+</div>
+{% endblock %}

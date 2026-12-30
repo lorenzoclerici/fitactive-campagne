@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Campagne{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Campagne</h1><p>Ogni campagna raccoglie le palestre scelte. Da qui controlli lo stato di ognuna e premi Pubblica.</p></div>
+  <a class="btn" href="{{ url_for('views.campaign_new') }}">+ Nuova campagna</a>
+</div>
+<div class="card tablewrap" style="padding:8px 8px 0">
+  {% if campaigns %}
+  <table>
+    <thead><tr><th>Campagna</th><th>Creata</th><th>Palestre</th><th>Inserzioni</th><th>Bozze</th><th>Attive</th><th>Errori</th></tr></thead>
+    <tbody>
+    {% for c in campaigns %}
+      <tr><td><a href="{{ url_for('views.campaign_detail', cid=c.id) }}"><b>{{ c.name }}</b></a></td><td>{{ c.created_at|dt }}</td><td>{{ c.n }}</td><td>{{ c.n_ads }}</td>
+          <td>{% if c.n_bozza %}<span class="chip bozza">{{ c.n_bozza }}</span>{% else %}–{% endif %}</td>
+          <td>{% if c.n_attive %}<span class="chip attiva">{{ c.n_attive }}</span>{% else %}–{% endif %}</td>
+          <td>{% if c.n_errori %}<span class="chip errore">{{ c.n_errori }}</span>{% else %}–{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p style="padding:16px">Nessuna campagna ancora.</p>{% endif %}
+</div>
+{% endblock %}

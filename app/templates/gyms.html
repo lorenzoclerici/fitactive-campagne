@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Palestre{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Palestre</h1>
+    <p>Pagina, Instagram, account pubblicitario e targeting di ogni palestra sono fissi e arrivano dai vostri file. Qui si inserisce solo l'<b>ID del modulo</b>, oppure si <a href="{{ url_for('views.forms_page') }}">crea il modulo direttamente dalla piattaforma →</a></p></div>
+</div>
+
+<form method="post">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div class="toolbar">
+    <button class="btn" type="submit" name="action" value="save_forms">Salva ID modulo</button>
+    <input type="text" id="gymsearch" placeholder="Cerca una palestra…" style="max-width:260px">
+  </div>
+  <div class="filters" id="gymfilters">
+    <button type="button" class="on" data-f="all">Tutte ({{ gyms|length }})</button>
+    <button type="button" data-f="attive">Attive ({{ gyms|rejectattr('standby')|list|length }})</button>
+    <button type="button" data-f="standby">Stand-by ({{ gyms|selectattr('standby')|list|length }})</button>
+    <button type="button" data-f="noform">Senza modulo</button>
+    <button type="button" data-f="review">Da verificare</button>
+  </div>
+  <div class="card tablewrap" style="padding:8px 8px 0">
+  <table id="gymtable">
+    <thead><tr><th>Palestra</th><th>Pagina e Instagram</th><th>Account pubblicitario</th><th style="min-width:230px">ID modulo</th><th>Targeting</th></tr></thead>
+    <tbody>
+    {% for g in gyms %}
+      <tr class="{{ 'standby' if g.standby }}" data-name="{{ g.name|lower }} {{ g.page_name|lower }}" data-standby="{{ 1 if g.standby else 0 }}"
+          data-noform="{{ 1 if (not g.form_id and not g.standby) else 0 }}" data-review="{{ 1 if g.needs_review else 0 }}">
+        <td><a href="{{ url_for('views.gym_detail', slug=g.slug) }}"><b>{{ g.name }}</b></a><br>
+          {% if g.standby %}<span class="chip stand">Stand-by</span>{% endif %}
+          {% if g.needs_review %}<span class="chip review">Targeting da verificare</span>{% endif %}
+          {% if not g.active and not g.standby %}<span class="chip stand">Disattivata</span>{% endif %}</td>
+        <td>{% if g.page_id %}{{ g.page_name }}<br><small>ID {{ g.page_id }}</small><br><small>{{ ('@' ~ g.ig_username) if g.ig_username else 'nessun Instagram' }}</small>
+            {% else %}<span class="muted">{{ g.standby_reason or '–' }}</span>{% endif %}</td>
+        <td>{% if g.ad_account_id %}<span class="chip {{ 'ok' if g.account_mode == 'principale' else 'warn' }}">{{ 'PRINCIPALE' if g.account_mode == 'principale' else 'Account proprio' }}</span>
+            {% if g.account_status and g.account_status != 'attivo' %}<span class="chip bad">{{ g.account_status }}</span>{% endif %}<br>
+            <small>{{ g.ad_account_name }}<br>ID {{ g.ad_account_id }}</small>{% else %}–{% endif %}</td>
+        <td>{% if g.standby %}<span class="muted">–</span>{% else %}
+          <input type="text" name="form_{{ g.slug }}" value="{{ g.form_id }}" placeholder="es. 4669378606679858" inputmode="numeric" pattern="\d{8,20}" style="font-family:ui-monospace,monospace">
+          {% if not g.form_id and g.form_id_suggested %}
+            <div class="hint">Suggerito dall'ultima campagna: <code>{{ g.form_id_suggested }}</code>
+              <button class="btn ghost small" type="submit" name="use_suggested" value="{{ g.slug }}" title="Conferma questo ID come modulo della palestra">Usa</button></div>
+          {% endif %}{% endif %}</td>
+        <td class="small">{% if g.summary %}
+            {% set s = g.summary %}
+            Raggio {{ s.raggi_km|join(' + ') }} km · età {{ s.eta[0] }}–{{ s.eta[1] }}<br>
+            <span class="muted">{{ s.posizionamenti }}{% if s.esclusioni_geo %} · esclusioni zona{% endif %}</span>
+          {% elif not g.standby %}<span class="chip bad">manca</span>{% else %}–{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</form>
+
+<div class="card">
+  <h2>Incolla l'elenco degli ID modulo</h2>
+  <p>Una riga per palestra: nome e ID separati da spazio, punto e virgola o tabulazione. Esempio: <code>Saronno 4669378606679858</code>. Il nome può essere anche quello della Pagina.</p>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="bulk">
+    <div class="field"><textarea name="bulk" placeholder="Saronno;4669378606679858&#10;Brescia MDE;4607178022943594" style="min-height:120px"></textarea></div>
+    <button class="btn dark" type="submit">Applica elenco</button>
+  </form>
+</div>
+{% endblock %}

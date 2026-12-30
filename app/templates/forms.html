@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Moduli contatti{% endblock %}
+{% macro qrow(k, q, qtypes) %}
+<div class="qrow" data-key="{{ k }}">
+  <div class="qtop">
+    <select name="q_type_{{ k }}" class="qtype" aria-label="Tipo di domanda">
+      {% for code, label in qtypes %}<option value="{{ code }}" {{ 'selected' if q.type == code }}>{{ label }}</option>{% endfor %}
+    </select>
+    <span class="qbtns">
+      <button type="button" class="btn ghost small qup" title="Sposta su">↑</button>
+      <button type="button" class="btn ghost small qdown" title="Sposta giù">↓</button>
+      <button type="button" class="btn ghost small qdel" title="Rimuovi la domanda">Rimuovi</button>
+    </span>
+  </div>
+  <p class="small muted qstd">Domanda standard di Meta: il testo lo mette Meta (campo precompilato dal profilo della persona).</p>
+  <div class="field qlabel"><label>Testo della domanda</label>
+    <input type="text" name="q_label_{{ k }}" value="{{ q.get('label', '') }}" maxlength="100" placeholder="es. Come preferisci essere contattato?"></div>
+  <div class="field qopts"><label>Risposte possibili <span class="muted">(una per riga)</span></label>
+    <textarea name="q_options_{{ k }}" style="min-height:80px" placeholder="Whatsapp&#10;Chiamata">{{ (q.get('options') or [])|join('\n') }}</textarea></div>
+</div>
+{% endmacro %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Moduli contatti</h1>
+    <p>Il modulo è <b>uguale per tutte le Pagine</b>, ma su Meta ogni Pagina ha il suo modulo con un <b>ID diverso</b>. Qui definisci il modello e lo crei sulle Pagine che ne sono senza: l'ID viene salvato nella palestra e usato da tutte le campagne.</p></div>
+</div>
+
+{% if app_settings.mode != 'reale' %}
+<div class="flash warn"><b>Modalità simulazione:</b> la creazione è solo una prova. Non viene creato nulla su Meta e nessun ID viene salvato. Per creare i moduli davvero passa alla modalità reale da <a href="{{ url_for('views.settings_page') }}">Impostazioni</a>.</div>
+{% else %}
+<div class="flash warn"><b>Modalità reale:</b> i moduli vengono creati davvero sulle Pagine Facebook delle palestre e sono subito attivi. Non si possono cancellare, solo archiviare.</div>
+{% endif %}
+
+<form method="post" id="specform" novalidate>
+<input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="save_spec">
+<input type="hidden" name="q_keys" id="q_keys" value="{{ q_keys|join(',') }}">
+<div class="card">
+  <h2>1 · Modello del modulo</h2>
+  <p class="small">Copiato dal modulo «bf standard» già in uso. Un modulo di Meta non si può modificare dopo la creazione: se cambi qualcosa qui, vale solo per i moduli che crei da ora, e un modulo nuovo ha un ID nuovo (da collegare di nuovo su Relatia).</p>
+  <div class="row c2">
+    <div class="field"><label for="name">Nome del modulo</label><input id="name" name="name" type="text" value="{{ spec.name }}" maxlength="200" required>
+      <div class="hint">Lo stesso su tutte le Pagine. Se su una Pagina esiste già un modulo attivo con questo nome, viene collegato quello invece di crearne un altro.</div></div>
+    <div class="field"><label for="headline">Frase sopra le domande</label><input id="headline" name="headline" type="text" value="{{ spec.headline }}" maxlength="200">
+      <div class="hint">Facoltativa. Compare in cima al modulo.</div></div>
+  </div>
+
+  <label>Domande</label>
+  <div id="qrows" data-max="{{ max_questions }}">
+    {% for q in spec.questions %}{{ qrow(q_keys[loop.index0], q, qtypes) }}{% endfor %}
+  </div>
+  <div class="toolbar" style="margin:6px 0 16px"><button type="button" class="btn ghost" id="addq">+ Aggiungi una domanda</button><span class="small muted" id="qcount"></span></div>
+  <template id="qtpl">{{ qrow('__K__', {'type': 'CHOICE'}, qtypes) }}</template>
+
+  <div class="row c2">
+    <div class="field"><label for="privacy_url">Link all'informativa privacy</label><input id="privacy_url" name="privacy_url" type="url" value="{{ spec.privacy_url }}" required></div>
+    <div class="field"><label for="privacy_text">Testo del link privacy</label><input id="privacy_text" name="privacy_text" type="text" value="{{ spec.privacy_text }}" maxlength="100" required></div>
+  </div>
+  <div class="row c2">
+    <div class="field"><label for="thank_title">Schermata finale: titolo</label><input id="thank_title" name="thank_title" type="text" value="{{ spec.thank_title }}" maxlength="60" required></div>
+    <div class="field"><label for="thank_body">Schermata finale: testo</label><input id="thank_body" name="thank_body" type="text" value="{{ spec.thank_body }}" maxlength="200"></div>
+  </div>
+  <div class="row c2">
+    <div class="field"><label for="thank_button">Pulsante finale: testo</label><input id="thank_button" name="thank_button" type="text" value="{{ spec.thank_button }}" maxlength="30" required></div>
+    <div class="field"><label for="thank_url">Pulsante finale: link</label><input id="thank_url" name="thank_url" type="url" value="{{ spec.thank_url }}" required></div>
+  </div>
+  <div class="field"><label class="checkline"><input type="checkbox" name="optimized" value="1" {{ 'checked' if spec.optimized_for_quality }}>
+    Ottimizzato per la qualità dei contatti <span class="hint" style="margin:0">(come il modulo attuale)</span></label></div>
+  <div class="toolbar"><button class="btn" type="submit">Salva il modello</button></div>
+  {% if sample %}
+  <details><summary>Cosa viene inviato a Meta per creare il modulo (uguale per tutte le Pagine)</summary><pre>{{ sample|prettyjson }}</pre></details>
+  {% endif %}
+</div>
+</form>
+
+<form method="post" id="createform" data-mode="{{ app_settings.mode }}">
+<input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="create">
+<input type="hidden" name="confirm_create" id="confirm_create" value="">
+<div class="card" id="formslive" data-url="{{ url_for('views.forms_status') }}" data-running="{{ 1 if running else 0 }}">
+  <h2>2 · Crea il modulo sulle Pagine</h2>
+  <p class="small">Si crea solo dove manca l'ID modulo. Le palestre che ce l'hanno già non si toccano. Usa il modello <b>salvato</b> qui sopra.</p>
+  <div class="toolbar">
+    <button class="btn" type="submit" id="btn-create" {{ 'disabled' if running }}>Crea il modulo sulle Pagine selezionate</button>
+    <button type="button" class="btn ghost small" id="pickmissing">Seleziona tutte quelle senza modulo</button>
+    <button type="button" class="btn ghost small" id="pickno">Nessuna</button>
+    <span class="small muted" id="formsinfo">{% if running %}Creazione in corso…{% endif %}</span>
+  </div>
+  <div class="tablewrap" style="padding:0">
+  <table>
+    <thead><tr><th></th><th>Palestra</th><th>Pagina</th><th>ID modulo</th><th>Ultimo esito</th></tr></thead>
+    <tbody>
+    {% for g in gyms %}
+      <tr data-slug="{{ g.slug }}" class="{{ 'standby' if g.standby }}">
+        <td>{% if g.can_create %}<input type="checkbox" name="gym_{{ g.slug }}" class="gymcb">{% endif %}</td>
+        <td><b>{{ g.name }}</b>{% if g.standby %}<br><span class="chip stand">Stand-by</span>{% endif %}</td>
+        <td class="small">{% if g.page_id %}{{ g.page_name }}<br><span class="muted">ID {{ g.page_id }}</span>{% else %}<span class="muted">{{ g.standby_reason or 'manca la Pagina' }}</span>{% endif %}</td>
+        <td data-role="formid">{% if g.form_id %}<code>{{ g.form_id }}</code>{% elif g.standby %}–{% else %}<span class="chip bad">manca</span>{% endif %}</td>
+        <td class="small" style="max-width:420px">
+          {% set j = g.job %}
+          <span class="chip {{ j.status if j else '' }}" data-role="status">{{ form_status.get(j.status, j.status) if j else '' }}</span>
+          <div data-role="error" class="{{ 'flash error' if j and j.error }}" style="{{ '' if j and j.error else 'display:none' }};margin:6px 0 0">{{ j.error if j else '' }}</div>
+          <div data-role="note" class="muted">{{ j.note if j else '' }}</div></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+</form>
+
+<div class="card">
+  <h2>3 · Elenco per Relatia</h2>
+  <p class="small">Ogni Pagina va collegata a Relatia a mano, con la regola sull'ID del modulo. Qui l'elenco aggiornato: palestra e ID, da copiare.</p>
+  <textarea readonly style="min-height:140px;font-family:ui-monospace,monospace;font-size:.85rem" onclick="this.select()">{% for g in gyms if g.form_id %}{{ g.name }};{{ g.form_id }}
+{% endfor %}</textarea>
+</div>
+{% endblock %}

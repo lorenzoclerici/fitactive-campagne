@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+data/
+node_modules/
+.next/
+
+# Dati del cliente: non vanno in un repository pubblico
+*.xlsx
+*.csv

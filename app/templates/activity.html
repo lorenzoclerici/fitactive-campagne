@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Attività{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Attività</h1><p>Cosa è stato fatto: creazioni, pubblicazioni, cambi di modalità e di ID modulo. Ultime 300 azioni.</p></div></div>
+<div class="card tablewrap" style="padding:8px 8px 0">
+  <table><thead><tr><th>Quando</th><th>Azione</th></tr></thead><tbody>
+    {% for r in rows %}<tr><td class="small" style="white-space:nowrap">{{ r.ts|dt }}</td><td>{{ r.action }}{% if r.details %}<br><small>{{ r.details }}</small>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="2">Ancora nessuna attività.</td></tr>{% endfor %}
+  </tbody></table>
+</div>
+{% endblock %}

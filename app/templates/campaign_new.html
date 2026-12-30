@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Nuova campagna{% endblock %}
+{% macro ad_card(k, pos, form, ctas) %}
+<div class="adcard" data-key="{{ k }}">
+  <div class="adhead"><h3>Inserzione <span class="adnum">{{ pos }}</span></h3>
+    <button type="button" class="btn ghost small adremove">Rimuovi</button></div>
+  <div class="field"><label for="ad_name_{{ k }}">Nome inserzione <span class="muted">(facoltativo)</span></label>
+    <input id="ad_name_{{ k }}" name="ad_name_{{ k }}" type="text" value="{{ form.get('ad_name_' ~ k, '') }}" maxlength="200" data-f="name"
+           placeholder="se vuoto: nome campagna (+ «- Inserzione N» se sono più di una)"></div>
+  <div class="field"><label for="body_{{ k }}">Testo principale</label>
+    <textarea id="body_{{ k }}" name="body_{{ k }}" data-f="body" required placeholder="Il testo che compare sopra la grafica…">{{ form.get('body_' ~ k, '') }}</textarea>
+    <div class="hint">Puoi incollare anche testo con emoji e caratteri in grassetto Unicode, come nelle campagne attuali.</div></div>
+  <div class="row c2">
+    <div class="field"><label for="title_{{ k }}">Titolo</label><input id="title_{{ k }}" name="title_{{ k }}" type="text" data-f="title" value="{{ form.get('title_' ~ k, '') }}" maxlength="255"><div class="hint">Compare sotto la grafica.</div></div>
+    <div class="field"><label for="description_{{ k }}">Descrizione <span class="muted">(facoltativa)</span></label><input id="description_{{ k }}" name="description_{{ k }}" type="text" data-f="description" value="{{ form.get('description_' ~ k, '') }}" maxlength="255"></div>
+  </div>
+  <div class="field" style="max-width:320px"><label for="cta_{{ k }}">Pulsante</label>
+    <select id="cta_{{ k }}" name="cta_{{ k }}" data-f="cta">{% for code, label in ctas %}<option value="{{ code }}" {{ 'selected' if form.get('cta_' ~ k) == code }}>{{ label }}</option>{% endfor %}</select></div>
+  <div class="row c2">
+    <div class="field"><label for="img_feed_{{ k }}">Grafica Feed <span class="muted">(4:5 consigliato, es. 1080×1350)</span></label><input id="img_feed_{{ k }}" name="img_feed_{{ k }}" type="file" data-f="feed" accept="image/png,image/jpeg" required></div>
+    <div class="field"><label for="img_story_{{ k }}">Grafica Storie e Reel <span class="muted">(9:16, es. 1080×1920)</span></label><input id="img_story_{{ k }}" name="img_story_{{ k }}" type="file" data-f="story" accept="image/png,image/jpeg" required></div>
+  </div>
+</div>
+{% endmacro %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Nuova campagna</h1>
+    <p>Struttura, targeting e account di ogni palestra sono già fissati. Qui indichi solo nome, palestre, testo, grafiche, budget e date.</p></div>
+</div>
+
+<form method="post" enctype="multipart/form-data" id="newform" novalidate>
+<input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+<div class="layout">
+<div>
+  <div class="card">
+    <h2>1 · Nome e palestre</h2>
+    <div class="field"><label for="name">Nome della campagna</label>
+      <input id="name" name="name" type="text" value="{{ form.get('name', '') }}" placeholder="es. Black Friday 2026" maxlength="200" required>
+      <div class="hint">Lo stesso nome vale per tutte le palestre (campagna e gruppo di inserzioni). Le inserzioni prendono lo stesso nome, con «- Inserzione 2», «- Inserzione 3»… se sono più di una (o il nome che dai tu a ciascuna).</div></div>
+    <div class="field"><label class="checkline"><input type="checkbox" name="append_gym" value="1" {{ 'checked' if form.get('append_gym') }}>
+      Aggiungi «- Nome palestra» in fondo al nome <span class="hint" style="margin:0">(utile quando molte palestre stanno nell'account PRINCIPALE)</span></label></div>
+
+    <label>Palestre</label>
+    <div class="toolbar">
+      <button type="button" class="btn ghost small" data-pick="all">Seleziona tutte</button>
+      <button type="button" class="btn ghost small" data-pick="principale">Solo PRINCIPALE</button>
+      <button type="button" class="btn ghost small" data-pick="proprio">Solo account propri</button>
+      <button type="button" class="btn ghost small" data-pick="none">Nessuna</button>
+      <span class="small muted" id="pickcount"></span>
+    </div>
+    <div class="gympick" id="gympick">
+    {% for g in gyms %}
+      {% set nof = not g.form_id %}
+      {% set off = g.standby or not g.active or (nof and app_settings.mode == 'reale') %}
+      <label class="{{ 'off' if off }}" data-mode="{{ g.account_mode }}">
+        <input type="checkbox" name="gym_{{ g.slug }}" {{ 'checked' if g.slug in selected_slugs }} {{ 'disabled' if off }}>
+        <span>{{ g.name }}
+          <small>{% if g.standby %}Stand-by: Pagina non collegata
+            {% elif not g.active %}Disattivata
+            {% elif nof and app_settings.mode == 'reale' %}Manca l'ID modulo
+            {% else %}{{ 'PRINCIPALE' if g.account_mode == 'principale' else 'Account proprio' }}{% if nof %} · ID modulo suggerito (solo simulazione){% endif %}{% if g.needs_review %} · targeting da verificare{% endif %}{% endif %}</small></span>
+      </label>
+    {% endfor %}
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2 · Inserzioni</h2>
+    <p class="small">Ogni palestra avrà <b>una campagna e un gruppo di inserzioni</b>, e dentro il gruppo le inserzioni che crei qui sotto
+      (stesso targeting, budget e date: Meta distribuisce la spesa tra loro). Ognuna ha testo, pulsante e grafiche proprie, uguali per tutte le palestre scelte.
+      La grafica Feed viene usata nel feed; quella Storie su Storie e Reel (come nelle campagne attuali).</p>
+    <input type="hidden" name="ad_keys" id="ad_keys" value="{{ ad_keys|join(',') }}">
+    <div id="ads" data-max="{{ max_ads }}">
+      {% for k in ad_keys %}{{ ad_card(k, loop.index, form, ctas) }}{% endfor %}
+    </div>
+    <div class="toolbar" style="margin:6px 0 0">
+      <button type="button" class="btn ghost" id="addad">+ Aggiungi un'altra inserzione</button>
+      <span class="small muted" id="adcount"></span>
+    </div>
+    <template id="adtpl">{{ ad_card('__K__', 0, {}, ctas) }}</template>
+  </div>
+
+  <div class="card">
+    <h2>3 · Budget e date</h2>
+    <div class="row c3">
+      <div class="field"><label for="budget_eur">Budget giornaliero per palestra (€)</label>
+        <input id="budget_eur" name="budget_eur" type="text" inputmode="decimal" value="{{ form.get('budget_eur', '') }}" placeholder="es. 100" required>
+        <div class="hint">Impostato a livello di {{ 'campagna' if settings.budget_level == 'campagna' else 'gruppo di inserzioni' }} (modificabile in Impostazioni). È uno solo: le inserzioni di una palestra se lo dividono.</div></div>
+      <div class="field"><label for="start">Inizio</label><input id="start" name="start" type="datetime-local" value="{{ form.get('start', '') }}" required></div>
+      <div class="field"><label for="end">Fine</label><input id="end" name="end" type="datetime-local" value="{{ form.get('end', '') }}" required></div>
+    </div>
+    <p class="small" id="budgettotal"></p>
+  </div>
+
+  <div class="toolbar"><button class="btn" type="submit">Prepara la campagna</button>
+    <span class="small muted">Non parte nulla su Meta: ti porta alla pagina di controllo dove crei le bozze.</span></div>
+</div>
+
+<aside class="previews">
+  <h3>Anteprima <span class="muted" id="pv-which"></span></h3>
+  <div class="ad">
+    <div class="head"><div class="av">F</div><div><b>FitActive</b><span>Sponsorizzata</span></div></div>
+    <div class="txt" id="pv-body">Il testo principale comparirà qui…</div>
+    <div class="img" id="pv-feed">Grafica Feed</div>
+    <div class="foot"><div><span>FB.ME</span><b id="pv-title">Titolo</b><span id="pv-desc"></span></div><div class="cta" id="pv-cta">Iscriviti</div></div>
+  </div>
+  <div class="story" id="pv-story"><div class="top">FitActive · Sponsorizzata</div><div class="cta" id="pv-cta2">Iscriviti</div></div>
+  <p class="small muted" style="text-align:center">Anteprima indicativa: l'aspetto finale lo decide Meta.</p>
+</aside>
+</div>
+</form>
+{% endblock %}
+{% block scripts %}<script>window.GYM_COUNT_PICK = true;</script>{% endblock %}

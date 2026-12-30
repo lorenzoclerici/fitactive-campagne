@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Errore{% endblock %}
+{% block content %}
+<div class="card" style="text-align:center; padding:50px 24px">
+  <div class="err-code">{{ code }}</div>
+  <h2>{{ message }}</h2>
+  <p><a class="btn" href="{{ url_for('views.dashboard') }}">Torna al cruscotto</a></p>
+</div>
+{% endblock %}

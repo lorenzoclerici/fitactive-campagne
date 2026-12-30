@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Campagne{% endblock %} · FitActive ADV</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700;800&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar"><div class="inner">
+    <a class="brand" href="{{ url_for('views.dashboard') }}">FIT<span class="star">★</span><b>ACTIVE</b><small>Il fitness per tutti</small></a>
+    <nav class="nav">
+      {% set ep = request.endpoint %}
+      <a href="{{ url_for('views.dashboard') }}" class="{{ 'on' if ep == 'views.dashboard' }}">Cruscotto</a>
+      <a href="{{ url_for('views.campaigns') }}" class="{{ 'on' if ep in ('views.campaigns', 'views.campaign_detail') }}">Campagne</a>
+      <a href="{{ url_for('views.gyms') }}" class="{{ 'on' if ep in ('views.gyms', 'views.gym_detail') }}">Palestre</a>
+      <a href="{{ url_for('views.forms_page') }}" class="{{ 'on' if ep == 'views.forms_page' }}">Moduli</a>
+      <a href="{{ url_for('views.settings_page') }}" class="{{ 'on' if ep == 'views.settings_page' }}">Impostazioni</a>
+      <a href="{{ url_for('views.activity') }}" class="{{ 'on' if ep == 'views.activity' }}">Attività</a>
+    </nav>
+    <a class="btn small" href="{{ url_for('views.campaign_new') }}">+ Nuova campagna</a>
+  </div></header>
+  {% if app_settings.mode == 'reale' %}
+    <div class="modebar real">MODALITÀ REALE · le bozze vengono create davvero su Meta (sempre in pausa) e «Pubblica» le attiva</div>
+  {% else %}
+    <div class="modebar sim">MODALITÀ SIMULAZIONE · non viene scritto nulla su Meta. Puoi provare tutto senza rischi.</div>
+  {% endif %}
+<main>
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+    {% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>
