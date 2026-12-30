@@ -1,7 +1,7 @@
 # Piattaforma campagne FitActive
 
-Crea su Meta le campagne **a modulo contatti** di tutte le palestre FitActive: si carica la grafica, si scrive il testo,
-si scelgono le palestre e la piattaforma prepara tutto **in pausa**. Quando è tutto a posto si preme **Pubblica**.
+Crea su Meta le campagne di tutte le palestre FitActive, **a modulo contatti** o di **notorietà**: si sceglie il tipo, si
+carica la grafica, si scrive il testo, si scelgono le palestre e la piattaforma prepara tutto **in pausa**. Quando è tutto a posto si preme **Pubblica**.
 
 ## Avvio
 
@@ -61,9 +61,9 @@ Da sapere:
 
 | Passaggio | Cosa succede |
 |---|---|
-| 1. Nuova campagna | Nome (uguale per tutte), palestre, **una o più inserzioni** (ognuna con testo, titolo, pulsante, grafica Feed 4:5 e Storie 9:16), budget e date. |
+| 1. Nuova campagna | Prima si sceglie il **tipo** (modulo contatti o notorietà), poi: nome (uguale per tutte), palestre, **una o più inserzioni** (ognuna con testo, titolo, pulsante, grafica Feed 4:5 e Storie 9:16), budget e date. |
 | 2. Prepara | Salva la campagna. **Non** scrive nulla su Meta. |
-| 3. «Crea bozze su Meta (in pausa)» | Per ogni palestra crea **una campagna e un gruppo di inserzioni** e, dentro il gruppo, creatività + inserzione per ciascuna inserzione scelta, tutto in **PAUSA**, sull'account e sulla Pagina giusti, con il targeting della palestra e il suo ID modulo. |
+| 3. «Crea bozze su Meta (in pausa)» | Per ogni palestra crea **una campagna e un gruppo di inserzioni** e, dentro il gruppo, creatività + inserzione per ciascuna inserzione scelta, tutto in **PAUSA**, sull'account e sulla Pagina giusti, con il targeting della palestra (e, per i contatti, il suo ID modulo). |
 | 4. «Pubblica selezionate» | Attiva inserzioni, gruppo e campagna (chiede conferma con budget totale). |
 | «Metti in pausa» | Rimette in pausa le campagne attive. |
 
@@ -76,6 +76,17 @@ Se la creazione si interrompe a metà, si ripete il pulsante «Crea bozze»: ven
 Pubblicando si accendono prima le inserzioni, poi il gruppo e per ultima la campagna (se qualcosa si interrompe la campagna
 resta in pausa e non spende); mettendo in pausa si ferma prima la campagna. Tutte le inserzioni vanno insieme: non si può
 pubblicarne solo alcune.
+
+### Campagne di notorietà
+Stesso percorso (prepara → crea bozze in pausa → pubblica), con queste differenze (impostazioni riprese dalle campagne
+di notorietà fatte a mano):
+- obiettivo Notorietà, ottimizzazione «Copertura» con al massimo **2 volte in 7 giorni** per persona (si può cambiare, o
+  scegliere «Ricordo dell'inserzione», che non ha il limite);
+- **nessun modulo**: l'ID modulo non serve;
+- **pulsante facoltativo** («Vedi dettagli» o «Scopri di più» con un link). Senza pulsante non si inviano link, titolo né
+  descrizione;
+- zona: di norma quella usata per i contatti; scrivendo un «Raggio (km)» vale quello per tutte le palestre scelte;
+- per ora solo immagini, non video.
 
 ### Creare il modulo contatti dalla piattaforma (pagina «Moduli»)
 Il modulo è uguale per tutte le Pagine ma su Meta ogni Pagina ha il suo, con un **ID diverso**. In «Moduli»:
@@ -94,7 +105,7 @@ verrebbero inviate). Per passare alla modalità **reale**: Impostazioni → scri
 prova su **una sola palestra pilota**, poi controllare in Ads Manager che le bozze siano identiche a quelle manuali.
 
 ### Regole fisse (uguali alle campagne attuali)
-Obiettivo Contatti con modulo istantaneo · ottimizzazione «Generazione di contatti» · strategia «costo più basso» ·
+Campagne a modulo contatti: obiettivo Contatti con modulo istantaneo · ottimizzazione «Generazione di contatti» · strategia «costo più basso» ·
 creatività con grafica Feed e grafica Storie/Reel (regole per posizionamento) · link segnaposto `http://fb.me/` ·
 nessuna modifica automatica della grafica da parte di Meta. Budget a livello di campagna o di gruppo: Impostazioni.
 

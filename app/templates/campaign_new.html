@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Nuova campagna{% endblock %}
-{% macro ad_card(k, pos, form, ctas) %}
+{% block title %}Nuova campagna · {{ KINDS[kind] }}{% endblock %}
+{% macro ad_card(k, pos, form, ctas, kind, link_default) %}
 <div class="adcard" data-key="{{ k }}">
   <div class="adhead"><h3>Inserzione <span class="adnum">{{ pos }}</span></h3>
     <button type="button" class="btn ghost small adremove">Rimuovi</button></div>
@@ -10,12 +10,22 @@
   <div class="field"><label for="body_{{ k }}">Testo principale</label>
     <textarea id="body_{{ k }}" name="body_{{ k }}" data-f="body" required placeholder="Il testo che compare sopra la grafica…">{{ form.get('body_' ~ k, '') }}</textarea>
     <div class="hint">Puoi incollare anche testo con emoji e caratteri in grassetto Unicode, come nelle campagne attuali.</div></div>
-  <div class="row c2">
+  {% set title_row %}
+  <div class="row c2 titlerow">
     <div class="field"><label for="title_{{ k }}">Titolo</label><input id="title_{{ k }}" name="title_{{ k }}" type="text" data-f="title" value="{{ form.get('title_' ~ k, '') }}" maxlength="255"><div class="hint">Compare sotto la grafica.</div></div>
     <div class="field"><label for="description_{{ k }}">Descrizione <span class="muted">(facoltativa)</span></label><input id="description_{{ k }}" name="description_{{ k }}" type="text" data-f="description" value="{{ form.get('description_' ~ k, '') }}" maxlength="255"></div>
   </div>
-  <div class="field" style="max-width:320px"><label for="cta_{{ k }}">Pulsante</label>
-    <select id="cta_{{ k }}" name="cta_{{ k }}" data-f="cta">{% for code, label in ctas %}<option value="{{ code }}" {{ 'selected' if form.get('cta_' ~ k) == code }}>{{ label }}</option>{% endfor %}</select></div>
+  {% endset %}
+  {% if kind != 'notorieta' %}{{ title_row }}{% endif %}
+  <div class="row c2">
+    <div class="field" style="max-width:320px"><label for="cta_{{ k }}">Pulsante{% if kind == 'notorieta' %} <span class="muted">(facoltativo)</span>{% endif %}</label>
+      <select id="cta_{{ k }}" name="cta_{{ k }}" data-f="cta">{% for code, label in ctas %}<option value="{{ code }}" {{ 'selected' if form.get('cta_' ~ k) == code }}>{{ label }}</option>{% endfor %}</select></div>
+    {% if kind == 'notorieta' %}
+    <div class="field linkfield"><label for="link_{{ k }}">Link del pulsante</label>
+      <input id="link_{{ k }}" name="link_{{ k }}" type="url" data-f="link" value="{{ form.get('link_' ~ k) or link_default }}" maxlength="500"></div>
+    {% endif %}
+  </div>
+  {% if kind == 'notorieta' %}{{ title_row }}{% endif %}
   <div class="row c2">
     <div class="field"><label for="img_feed_{{ k }}">Grafica Feed <span class="muted">(4:5 consigliato, es. 1080×1350)</span></label><input id="img_feed_{{ k }}" name="img_feed_{{ k }}" type="file" data-f="feed" accept="image/png,image/jpeg" required></div>
     <div class="field"><label for="img_story_{{ k }}">Grafica Storie e Reel <span class="muted">(9:16, es. 1080×1920)</span></label><input id="img_story_{{ k }}" name="img_story_{{ k }}" type="file" data-f="story" accept="image/png,image/jpeg" required></div>
@@ -24,12 +34,14 @@
 {% endmacro %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Nuova campagna</h1>
-    <p>Struttura, targeting e account di ogni palestra sono già fissati. Qui indichi solo nome, palestre, testo, grafiche, budget e date.</p></div>
+  <div><h1>Nuova campagna · {{ KINDS[kind] }}</h1>
+    <p>Struttura, targeting e account di ogni palestra sono già fissati. Qui indichi solo nome, palestre, testo, grafiche, budget e date.
+      <a href="{{ url_for('views.campaign_new') }}">Cambia tipo di campagna</a></p></div>
 </div>
 
 <form method="post" enctype="multipart/form-data" id="newform" novalidate data-upload="{{ url_for('views.upload_image') }}" data-max-upload="{{ config.UPLOAD_LIMIT }}">
 <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+<input type="hidden" name="kind" value="{{ kind }}">
 <div class="layout">
 <div>
   <div class="card">
@@ -51,6 +63,7 @@
     <div class="gympick" id="gympick">
     {% for g in gyms %}
       {% set nof = not g.form_id %}
+      {% set nof = nof and kind == 'contatti' %}
       {% set off = g.standby or not g.active or (nof and app_settings.mode == 'reale') %}
       <label class="{{ 'off' if off }}" data-mode="{{ g.account_mode }}">
         <input type="checkbox" name="gym_{{ g.slug }}" {{ 'checked' if g.slug in selected_slugs }} {{ 'disabled' if off }}>
@@ -72,20 +85,36 @@
       Le immagini sopra i 4 MB vengono compresse in JPG prima del caricamento.{% endif %}</p>
     <input type="hidden" name="ad_keys" id="ad_keys" value="{{ ad_keys|join(',') }}">
     <div id="ads" data-max="{{ max_ads }}">
-      {% for k in ad_keys %}{{ ad_card(k, loop.index, form, ctas) }}{% endfor %}
+      {% for k in ad_keys %}{{ ad_card(k, loop.index, form, ctas, kind, link_default) }}{% endfor %}
     </div>
     <div class="toolbar" style="margin:6px 0 0">
       <button type="button" class="btn ghost" id="addad">+ Aggiungi un'altra inserzione</button>
       <span class="small muted" id="adcount"></span>
     </div>
-    <template id="adtpl">{{ ad_card('__K__', 0, {}, ctas) }}</template>
+    <template id="adtpl">{{ ad_card('__K__', 0, {}, ctas, kind, link_default) }}</template>
   </div>
 
+  {% if kind == 'notorieta' %}
   <div class="card">
-    <h2>3 · Budget e date</h2>
+    <h2>3 · Obiettivo e zona</h2>
+    <div class="row c3">
+      <div class="field"><label for="goal">Obiettivo</label>
+        <select id="goal" name="goal">{% for code, label in goals %}<option value="{{ code }}" {{ 'selected' if form.get('goal') == code }}>{{ label }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="frequency">Volte a settimana per persona</label>
+        <input id="frequency" name="frequency" type="number" min="1" max="20" value="{{ form.get('frequency', '') }}">
+        <div class="hint">Solo con «Copertura». Vuoto = nessun limite. Nelle vostre campagne: 2.</div></div>
+      <div class="field"><label for="radius_km">Raggio (km)</label>
+        <input id="radius_km" name="radius_km" type="number" min="1" max="{{ max_radius }}" value="{{ form.get('radius_km', '') }}" placeholder="come i contatti">
+        <div class="hint">Vuoto = la zona di ogni palestra usata per i contatti. Se scrivi un numero vale per tutte le palestre scelte.</div></div>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <h2>{{ 4 if kind == 'notorieta' else 3 }} · Budget e date</h2>
     <div class="row c3">
       <div class="field"><label for="budget_eur">Budget giornaliero per palestra (€)</label>
-        <input id="budget_eur" name="budget_eur" type="text" inputmode="decimal" value="{{ form.get('budget_eur', '') }}" placeholder="es. 100" required>
+        <input id="budget_eur" name="budget_eur" type="text" inputmode="decimal" value="{{ form.get('budget_eur', '') }}" placeholder="es. {{ 10 if kind == 'notorieta' else 100 }}" required>
         <div class="hint">Impostato a livello di {{ 'campagna' if settings.budget_level == 'campagna' else 'gruppo di inserzioni' }} (modificabile in Impostazioni). È uno solo: le inserzioni di una palestra se lo dividono.</div></div>
       <div class="field"><label for="start">Inizio</label><input id="start" name="start" type="datetime-local" value="{{ form.get('start', '') }}" required></div>
       <div class="field"><label for="end">Fine</label><input id="end" name="end" type="datetime-local" value="{{ form.get('end', '') }}" required></div>
@@ -103,7 +132,7 @@
     <div class="head"><div class="av">F</div><div><b>FitActive</b><span>Sponsorizzata</span></div></div>
     <div class="txt" id="pv-body">Il testo principale comparirà qui…</div>
     <div class="img" id="pv-feed">Grafica Feed</div>
-    <div class="foot"><div><span>FB.ME</span><b id="pv-title">Titolo</b><span id="pv-desc"></span></div><div class="cta" id="pv-cta">Iscriviti</div></div>
+    <div class="foot"><div><span>{{ 'FITACTIVE' if kind == 'notorieta' else 'FB.ME' }}</span><b id="pv-title">Titolo</b><span id="pv-desc"></span></div><div class="cta" id="pv-cta">Iscriviti</div></div>
   </div>
   <div class="story" id="pv-story"><div class="top">FitActive · Sponsorizzata</div><div class="cta" id="pv-cta2">Iscriviti</div></div>
   <p class="small muted" style="text-align:center">Anteprima indicativa: l'aspetto finale lo decide Meta.</p>

@@ -26,7 +26,7 @@
     next();
   };
   const CTA = { SIGN_UP: "Iscriviti", APPLY_NOW: "Candidati ora", LEARN_MORE: "Scopri di più", GET_OFFER: "Ottieni offerta",
-                CONTACT_US: "Contattaci", GET_QUOTE: "Richiedi preventivo", SUBSCRIBE: "Abbonati" };
+                CONTACT_US: "Contattaci", GET_QUOTE: "Richiedi preventivo", SUBSCRIBE: "Abbonati", SEE_DETAILS: "Vedi dettagli" };
 
   /* ---------- elenco palestre: filtri e ricerca ---------- */
   const gymtable = $("#gymtable");
@@ -94,8 +94,16 @@
       $("#pv-body").textContent = clip(fld(card, "body").value.trim() || "Il testo principale comparirà qui…", 180);
       $("#pv-title").textContent = fld(card, "title").value.trim() || "Titolo";
       $("#pv-desc").textContent = fld(card, "description").value.trim();
-      const cta = CTA[fld(card, "cta").value] || "Iscriviti";
+      const code = fld(card, "cta").value;       // notorietà: «Nessun pulsante» ha valore vuoto
+      const cta = CTA[code] || "Iscriviti";
       $("#pv-cta").textContent = cta; $("#pv-cta2").textContent = cta;
+      $("#pv-cta").hidden = !code; $("#pv-cta2").hidden = !code;
+      $$(".previews .foot").forEach((f) => (f.hidden = !code));
+      // notorietà: link, titolo e descrizione servono solo insieme al pulsante
+      list.forEach((c) => {
+        const link = $(".linkfield", c);
+        if (link) { link.hidden = !fld(c, "cta").value; $(".titlerow", c).hidden = !fld(c, "cta").value; }
+      });
       const feed = $("#pv-feed"), story = $("#pv-story");
       feed.style.backgroundImage = card.dataset.feedUrl ? "url(" + card.dataset.feedUrl + ")" : "";
       feed.textContent = card.dataset.feedUrl ? "" : "Grafica Feed";

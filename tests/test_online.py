@@ -126,7 +126,7 @@ def main() -> int:
     gyms = [g for g in q("SELECT * FROM gyms WHERE standby=0 AND targeting_json!='' ORDER BY id")][:2]
 
     # --- grafiche: una alla volta, conservate nel database -----------------------------------------
-    t = web.csrf("/campagne/nuova")
+    t = web.csrf("/campagne/nuova?tipo=contatti")
     refs = {}
     for kind, size in (("feed", (80, 100)), ("story", (90, 160))):
         r = web.post("/carica", data={"kind": kind, "file": (io.BytesIO(png(*size)), kind + ".png")},
@@ -149,7 +149,7 @@ def main() -> int:
     end = (datetime.now() + timedelta(days=5)).strftime("%Y-%m-%dT23:00")
 
     def new_campaign(name):
-        d = {"_csrf": web.csrf("/campagne/nuova"), "name": name, "ad_keys": "1", "body_1": "Testo 🖤", "title_1": "T", "cta_1": "SIGN_UP",
+        d = {"_csrf": web.csrf("/campagne/nuova?tipo=contatti"), "name": name, "ad_keys": "1", "body_1": "Testo 🖤", "title_1": "T", "cta_1": "SIGN_UP",
              "budget_eur": "100", "start": start, "end": end,
              "img_feed_1_ref": refs["feed"], "img_feed_1_name": "feed.png", "img_story_1_ref": refs["story"], "img_story_1_name": "story.png"}
         d.update({"gym_%s" % g["slug"]: "on" for g in gyms})

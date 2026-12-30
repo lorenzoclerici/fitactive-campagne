@@ -3,6 +3,7 @@
 {% block content %}
 <div class="page-head">
   <div><p><a href="{{ url_for('views.campaigns') }}">← Campagne</a></p><h1>{{ c.name }}</h1>
+    <p><span class="chip kind">{{ KINDS[kind] }}</span></p>
     <p>Preparata il {{ c.created_at|dt }} · {{ items|length }} palestre · {{ ads|length }} {{ 'inserzione' if ads|length == 1 else 'inserzioni' }} per palestra, nello stesso gruppo · budget giornaliero € {{ params.budget_eur }} per palestra (totale € {{ '%.2f'|format(totals.budget) }}/giorno)</p></div>
 </div>
 
@@ -13,7 +14,11 @@
     <div>
       <table><tbody>
         {% if loop.first %}<tr><th>Periodo</th><td>{{ params.start|dt }} → {{ params.end|dt }}</td></tr>{% endif %}
-        <tr><th>Pulsante</th><td>{{ CTA_LABEL.get(ad.cta, ad.cta) }}</td></tr>
+        {% if loop.first and kind == 'notorieta' %}
+        <tr><th>Obiettivo</th><td>{{ goal_label.get(params.goal, params.goal) }}{% if params.frequency %} · al massimo {{ params.frequency }} {{ 'volta' if params.frequency == 1 else 'volte' }} a settimana per persona{% endif %}</td></tr>
+        <tr><th>Zona</th><td>{% if params.radius_km %}{{ params.radius_km }} km attorno a ogni palestra{% else %}La stessa delle campagne contatti{% endif %}</td></tr>
+        {% endif %}
+        <tr><th>Pulsante</th><td>{{ CTA_LABEL.get(ad.cta, ad.cta) }}{% if ad.link %} · <span class="small">{{ ad.link }}</span>{% endif %}</td></tr>
         <tr><th>Titolo</th><td>{{ ad.title or '–' }}</td></tr>
         <tr><th>Descrizione</th><td>{{ ad.description or '–' }}</td></tr>
         <tr><th>Testo</th><td style="white-space:pre-wrap">{{ ad.body }}</td></tr>
@@ -47,7 +52,7 @@
 
   <div class="card tablewrap" style="padding:8px 8px 0" id="live" data-url="{{ url_for('views.campaign_status', cid=c.id) }}" data-running="{{ 1 if running else 0 }}" data-drive="{{ 1 if hosted else 0 }}" data-step="{{ url_for('views.campaign_advance', cid=c.id) }}">
   <table>
-    <thead><tr><th><input type="checkbox" id="selall" title="Seleziona tutto"></th><th>Palestra</th><th>Account · Pagina · Modulo</th><th>Stato</th><th>Dettagli</th></tr></thead>
+    <thead><tr><th><input type="checkbox" id="selall" title="Seleziona tutto"></th><th>Palestra</th><th>Account · Pagina{% if kind == 'contatti' %} · Modulo{% endif %}</th><th>Stato</th><th>Dettagli</th></tr></thead>
     <tbody>
     {% for it in items %}
       <tr data-id="{{ it.id }}">
@@ -55,14 +60,14 @@
         <td><b>{{ it.gym_name }}</b><br><small>{{ it.final_name }}</small>
           {% if it.ad_names|length > 1 %}<ul class="adlist">{% for n in it.ad_names %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}</td>
         <td class="small"><span class="chip {{ 'ok' if it.account_mode == 'principale' else 'warn' }}">{{ 'PRINCIPALE' if it.account_mode == 'principale' else 'Account proprio' }}</span><br>
-          {{ it.ad_account_name }}<br>{{ it.page_name }}<br>Modulo: {% if it.form_id %}<code>{{ it.form_id }}</code>{% else %}<span class="chip bad">manca</span>{% endif %}</td>
+          {{ it.ad_account_name }}<br>{{ it.page_name }}{% if kind == 'contatti' %}<br>Modulo: {% if it.form_id %}<code>{{ it.form_id }}</code>{% else %}<span class="chip bad">manca</span>{% endif %}{% endif %}</td>
         <td><span class="chip {{ it.status }}" data-role="status">{{ STATUS_LABEL.get(it.status, it.status) }}</span>
           {% if it.simulated %}<span class="chip sim" data-role="sim">simulato</span>{% endif %}</td>
         <td class="small" style="max-width:520px">
           <div data-role="error" class="{{ 'flash error' if it.error }}" style="{{ '' if it.error else 'display:none' }};margin:0 0 6px">{{ it.error }}</div>
           <div data-role="note" class="muted">{{ it.note }}</div>
           {% for p in it.problems %}<div class="flash warn" style="margin:0 0 4px">{{ p }}</div>{% endfor %}
-          {% if it.summary %}<span class="muted">Raggio {{ it.summary.raggi_km|join(' + ') }} km · età {{ it.summary.eta[0] }}–{{ it.summary.eta[1] }}</span><br>{% endif %}
+          {% if it.summary %}<span class="muted">Raggio {{ params.radius_km if params.radius_km else it.summary.raggi_km|join(' + ') }} km · età {{ it.summary.eta[0] }}–{{ it.summary.eta[1] }}</span><br>{% endif %}
           {% if it.manager_url %}<a href="{{ it.manager_url }}" target="_blank" rel="noopener">Apri in Ads Manager ↗</a><br>{% endif %}
           {% if it.payload or it.preview %}
           <details><summary>{{ 'Richieste inviate a Meta' if it.payload else 'Cosa verrà inviato a Meta' }}</summary>

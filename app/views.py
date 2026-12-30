@@ -56,7 +56,8 @@ def inject_globals():
         settings = get_settings(get_db())
     except Exception:
         settings = dict(DEFAULT_SETTINGS)
-    return {"app_settings": settings, "STATUS_LABEL": services.STATUS_LABEL, "CTA_LABEL": services.CTA_LABEL}
+    return {"app_settings": settings, "STATUS_LABEL": services.STATUS_LABEL, "CTA_LABEL": services.CTA_LABEL,
+            "KINDS": services.KINDS, "kind_of": lambda c: services.kind_of(json.loads(c["params_json"]))}
 
 
 # ----------------------------------------------------------------------------- utilità
@@ -422,7 +423,7 @@ def _ad_keys(f) -> list:
     return keys or ["1"]
 
 
-def _read_ads(f, keys: list, errors: list, warnings: list) -> list:
+def _read_ads(f, keys: list, errors: list, warnings: list, kind: str = "contatti") -> list:
     """Legge e controlla le inserzioni del modulo. Restituisce l'elenco di quelle valide; i file già salvati
     stanno in ogni elemento (images) e vanno cancellati dal chiamante se ci sono errori."""
     ads = []
@@ -434,7 +435,15 @@ def _read_ads(f, keys: list, errors: list, warnings: list) -> list:
         if not body:
             errors.append("%sInserisci il testo principale." % prefix)
         cta = f.get("cta_%s" % k, "")
-        if cta not in services.CTA_LABEL:
+        link = ""
+        if kind == "notorieta":
+            if cta not in dict(services.AWARENESS_CTA_CHOICES):
+                errors.append("%sScegli il pulsante (anche «Nessun pulsante»)." % prefix)
+            elif cta:
+                link = f.get("link_%s" % k, "").strip()
+                if not re.match(r"^https?://\S+\.\S+$", link) or len(link) > 500:
+                    errors.append("%sCon il pulsante serve un link che inizi con https://" % prefix)
+        elif cta not in dict(services.CTA_CHOICES):
             errors.append("%sScegli il pulsante." % prefix)
         custom = f.get("ad_name_%s" % k, "").strip()
         if len(custom) > 200:
@@ -448,9 +457,42 @@ def _read_ads(f, keys: list, errors: list, warnings: list) -> list:
             info = _save_image(kind, k, prefix, errors, warnings)
             if info:
                 images[kind] = info
-        ads.append({"name": custom, "body": body, "title": f.get("title_%s" % k, "").strip(),
-                    "description": f.get("description_%s" % k, "").strip(), "cta": cta, "images": images})
+        ad = {"name": custom, "body": body, "title": f.get("title_%s" % k, "").strip(),
+              "description": f.get("description_%s" % k, "").strip(), "cta": cta, "images": images}
+        if kind == "notorieta" and not cta:
+            ad["title"] = ad["description"] = ""        # senza pulsante non compaiono: non si inviano
+        if link:
+            ad["link"] = link
+        ads.append(ad)
     return ads
+
+
+def _read_awareness(f, errors: list) -> dict:
+    """Le scelte proprie della notorietà: obiettivo, frequenza massima e raggio (vuoto = zona delle campagne contatti)."""
+    goal = f.get("goal", "REACH")
+    if goal not in services.AWARENESS_GOAL_LABEL:
+        errors.append("Scegli l'obiettivo della notorietà.")
+    out = {"goal": goal, "frequency": 0, "radius_km": 0}
+    freq = f.get("frequency", "").strip()
+    if goal == "REACH" and freq:
+        if re.fullmatch(r"[0-9]{1,2}", freq) and 1 <= int(freq) <= 20:
+            out["frequency"] = int(freq)
+        else:
+            errors.append("Frequenza massima: scrivi un numero da 1 a 20, oppure lascia vuoto per non mettere limiti.")
+    radius = f.get("radius_km", "").strip()
+    if radius:
+        if re.fullmatch(r"[0-9]{1,2}", radius) and 1 <= int(radius) <= services.MAX_RADIUS_KM:
+            out["radius_km"] = int(radius)
+        else:
+            errors.append("Raggio: scrivi i chilometri come numero intero da 1 a %d, oppure lascia vuoto." % services.MAX_RADIUS_KM)
+    return out
+
+
+def _new_campaign_page(kind: str, **ctx):
+    ctas = services.AWARENESS_CTA_CHOICES if kind == "notorieta" else services.CTA_CHOICES
+    return render_template("campaign_new.html", kind=kind, ctas=ctas, max_ads=services.MAX_ADS,
+                           goals=services.AWARENESS_GOALS, max_radius=services.MAX_RADIUS_KM,
+                           link_default=services.AWARENESS_LINK, **ctx)
 
 
 def _delete_ad_images(ads: list) -> None:
@@ -467,6 +509,9 @@ def campaign_new():
     if request.method == "POST":
         f = request.form
         errors, warnings = [], []
+        kind = f.get("kind", "contatti")
+        if kind not in services.KINDS:
+            abort(400)
         name = f.get("name", "").strip()
         if not name:
             errors.append("Inserisci il nome della campagna.")
@@ -491,15 +536,16 @@ def campaign_new():
                 errors.append("La data di fine deve essere dopo quella di inizio.")
         except ValueError:
             errors.append("Controlla data e ora di inizio e di fine.")
-        ads = _read_ads(f, keys, errors, warnings)
+        extra = _read_awareness(f, errors) if kind == "notorieta" else {}
+        ads = _read_ads(f, keys, errors, warnings, kind)
         if errors:
             _delete_ad_images(ads)
             for e in errors:
                 flash(e, "error")
-            return render_template("campaign_new.html", gyms=gyms_, form=f, selected_slugs={g["slug"] for g in selected},
-                                   ctas=services.CTA_CHOICES, settings=settings, ad_keys=keys, max_ads=services.MAX_ADS), 400
-        params = {"name": name, "budget_eur": budget, "start": start, "end": end,
-                  "append_gym": bool(f.get("append_gym")), "ads": ads}
+            return _new_campaign_page(kind, gyms=gyms_, form=f, selected_slugs={g["slug"] for g in selected},
+                                      settings=settings, ad_keys=keys), 400
+        params = {"kind": kind, "name": name, "budget_eur": budget, "start": start, "end": end,
+                  "append_gym": bool(f.get("append_gym")), "ads": ads, **extra}
         who = current_user()["email"]
         cur = db.execute("INSERT INTO campaigns(name, params_json, created_by, created_at) VALUES (?,?,?,?)",
                          (name, json.dumps(params, ensure_ascii=False), who, now_iso()))
@@ -508,16 +554,22 @@ def campaign_new():
             db.execute("INSERT INTO campaign_items(campaign_id, gym_id, created_at, updated_at) VALUES (?,?,?,?)",
                        (cid, g["id"], now_iso(), now_iso()))
         db.commit()
-        log_event(db, who, "campagna #%d «%s» preparata per %d palestre con %d %s ciascuna" % (
-            cid, name, len(selected), len(ads), "inserzione" if len(ads) == 1 else "inserzioni"))
+        log_event(db, who, "campagna #%d «%s» (%s) preparata per %d palestre con %d %s ciascuna" % (
+            cid, name, services.KINDS[kind].lower(), len(selected), len(ads), "inserzione" if len(ads) == 1 else "inserzioni"))
         for w in warnings:
             flash(w, "warn")
         flash("Campagna preparata. Ora crea le bozze su Meta: resteranno in pausa finché non premi Pubblica.", "ok")
         return redirect(url_for("views.campaign_detail", cid=cid))
-    form = {"budget_eur": settings["default_budget_eur"], "cta_1": settings["default_cta"],
+    kind = request.args.get("tipo", "")
+    if kind not in services.KINDS:          # primo passo: si sceglie il tipo di campagna
+        return render_template("campaign_type.html")
+    form = {"budget_eur": settings["default_budget_eur"],
             "append_gym": "1" if settings["append_gym_to_name"] == "1" else ""}
-    return render_template("campaign_new.html", gyms=gyms_, form=form, selected_slugs=set(), ctas=services.CTA_CHOICES,
-                           settings=settings, ad_keys=["1"], max_ads=services.MAX_ADS)
+    if kind == "contatti":
+        form["cta_1"] = settings["default_cta"]
+    else:
+        form.update({"cta_1": "", "goal": "REACH", "frequency": str(services.AWARENESS_FREQUENCY)})
+    return _new_campaign_page(kind, gyms=gyms_, form=form, selected_slugs=set(), settings=settings, ad_keys=["1"])
 
 
 @bp.route("/campagne/<int:cid>")
@@ -547,6 +599,7 @@ def campaign_detail(cid):
     can_delete = not any(it["created"] and not it["simulated"] for it in items)
     only_sim = any(it["created"] for it in items) and all(it["simulated"] for it in items if it["created"])
     return render_template("campaign_detail.html", c=c, params=params, ads=ads, items=items, totals=totals,
+                           kind=services.kind_of(params), goal_label=services.AWARENESS_GOAL_LABEL,
                            running=running, settings=settings, can_delete=can_delete,
                            sim_banner=only_sim)
 
@@ -670,7 +723,7 @@ def settings_page():
             cta = f.get("default_cta")
             budget = f.get("default_budget_eur", "").strip()
             max_budget = f.get("max_budget_eur", "").strip() or DEFAULT_SETTINGS["max_budget_eur"]
-            if level not in ("campagna", "gruppo") or cta not in services.CTA_LABEL:
+            if level not in ("campagna", "gruppo") or cta not in dict(services.CTA_CHOICES):
                 abort(400)
             try:
                 services.eur_to_cents(max_budget)

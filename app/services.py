@@ -53,6 +53,37 @@ STORY_RULE_SPEC = {
 }
 DEFAULT_RULE_SPEC = {"age_max": 65, "age_min": 13}
 
+# ----------------------------------------------------------------------------- tipi di campagna
+# Il tipo sta nei parametri della campagna: quelle preparate prima della scelta del tipo sono a modulo contatti.
+KINDS = {"contatti": "Modulo contatti", "notorieta": "Notorietà"}
+
+# Notorietà: impostazioni riprese dalle campagne fatte a mano.
+AWARENESS_GOALS = [("REACH", "Copertura (mostra a più persone possibile)"),
+                   ("AD_RECALL_LIFT", "Ricordo dell'inserzione (chi è più probabile la ricordi)")]
+AWARENESS_GOAL_LABEL = {"REACH": "Copertura", "AD_RECALL_LIFT": "Ricordo dell'inserzione"}
+AWARENESS_CTA_CHOICES = [("", "Nessun pulsante"), ("SEE_DETAILS", "Vedi dettagli"), ("LEARN_MORE", "Scopri di più")]
+CTA_LABEL.update({"": "Nessuno", "SEE_DETAILS": "Vedi dettagli"})
+AWARENESS_LINK = "https://fitactive.it/landing/app"
+AWARENESS_FREQUENCY = 2          # volte in 7 giorni per persona (solo con «Copertura»)
+AWARENESS_STORY_RULE_SPEC = dict(STORY_RULE_SPEC, audience_network_positions=["classic"])
+MAX_RADIUS_KM = 80
+
+
+def kind_of(params: dict) -> str:
+    return params.get("kind") or "contatti"
+
+
+def with_radius(targeting: dict, radius_km) -> dict:
+    """La stessa zona con un raggio diverso attorno a ogni punto (vuoto: resta quella delle campagne contatti)."""
+    if not radius_km:
+        return targeting
+    t = copy.deepcopy(targeting)
+    for point in (t.get("geo_locations") or {}).get("custom_locations", []):
+        point["radius"] = int(radius_km)
+        point["distance_unit"] = "kilometer"
+    return t
+
+
 # Posizionamenti che Meta ha tolto o che danno errore nelle versioni recenti dell'API.
 DEPRECATED_POSITIONS = {
     "facebook_positions": {"video_feeds"},
@@ -209,7 +240,7 @@ def preflight(gym: dict, params: dict, simulated: bool, uploads: Path, available
         problems.append("Manca l'account pubblicitario")
     if not gym["targeting"] or not (gym["targeting"].get("geo_locations") or {}).get("custom_locations"):
         problems.append("Manca il targeting (zona e raggio)")
-    if not effective_form_id(gym, simulated)[0]:
+    if kind_of(params) == "contatti" and not effective_form_id(gym, simulated)[0]:
         problems.append("Manca l'ID del modulo")
     if not simulated and gym["account_status"] not in ("attivo", ""):
         problems.append("L'account pubblicitario risulta «%s»" % gym["account_status"])
@@ -226,7 +257,8 @@ def preflight(gym: dict, params: dict, simulated: bool, uploads: Path, available
 # ----------------------------------------------------------------------------- richieste a Meta
 def payload_campaign(name: str, params: dict, settings: dict) -> dict:
     p = {
-        "name": name, "objective": "OUTCOME_LEADS", "status": "PAUSED",
+        "name": name, "objective": "OUTCOME_AWARENESS" if kind_of(params) == "notorieta" else "OUTCOME_LEADS",
+        "status": "PAUSED",
         "buying_type": "AUCTION", "special_ad_categories": [],
     }
     if settings["budget_level"] == "campagna":
@@ -259,6 +291,13 @@ def payload_adset(name: str, campaign_id: str, gym: dict, params: dict, settings
         "targeting": targeting,
         "start_time": start, "end_time": end,
     }
+    if kind_of(params) == "notorieta":
+        del p["destination_type"]
+        p["optimization_goal"] = params.get("goal") or "REACH"
+        p["targeting"] = with_radius(targeting, params.get("radius_km"))
+        if p["optimization_goal"] == "REACH" and params.get("frequency"):
+            p["frequency_control_specs"] = [{"event": "IMPRESSIONS", "interval_days": 7,
+                                             "max_frequency": int(params["frequency"])}]
     if settings["budget_level"] == "gruppo":
         p["daily_budget"] = eur_to_cents(params["budget_eur"], settings.get("max_budget_eur"))
         p["bid_strategy"] = "LOWEST_COST_WITHOUT_CAP"
@@ -266,13 +305,17 @@ def payload_adset(name: str, campaign_id: str, gym: dict, params: dict, settings
 
 
 def payload_creative(name: str, gym: dict, ad: dict, settings: dict, form_id: str,
-                     hash_feed: str, hash_story: str) -> dict:
-    """`name` è il nome dell'inserzione; `ad` ne contiene testo, titolo, descrizione e pulsante."""
+                     hash_feed: str, hash_story: str, kind: str = "contatti") -> dict:
+    """`name` è il nome dell'inserzione; `ad` ne contiene testo, titolo, descrizione, pulsante e (notorietà) link.
+    Nelle campagne di notorietà pulsante e link sono facoltativi: senza pulsante non si invia nessuno dei due."""
+    lead = kind != "notorieta"
     cta = ad["cta"]
     body = ad["body"].strip()
     title = (ad.get("title") or "").strip()
     desc = (ad.get("description") or "").strip()
-    link = settings["link_url"] or "http://fb.me/"
+    link = (settings["link_url"] or "http://fb.me/") if lead else (ad.get("link") or "")
+    if not lead and not cta:
+        title = desc = ""
 
     def labels(*names):
         return [{"name": n} for n in names]
@@ -283,21 +326,25 @@ def payload_creative(name: str, gym: dict, ad: dict, settings: dict, form_id: st
             {"hash": hash_feed, "adlabels": labels("img_feed")},
         ],
         "bodies": [{"text": body, "adlabels": labels("body_story", "body_feed")}],
-        "link_urls": [{"website_url": link, "display_url": "", "adlabels": labels("link_story", "link_feed")}],
-        "call_to_action_types": [cta],
-        "call_to_actions": [{"type": cta, "value": {"lead_gen_form_id": str(form_id)}}],
-        "ad_formats": ["SINGLE_IMAGE"],
-        "optimization_type": "PLACEMENT",
     }
-    rule_story = {"customization_spec": STORY_RULE_SPEC, "image_label": {"name": "img_story"},
-                  "body_label": {"name": "body_story"}, "link_url_label": {"name": "link_story"}, "priority": 1}
+    rule_story = {"customization_spec": STORY_RULE_SPEC if lead else AWARENESS_STORY_RULE_SPEC,
+                  "image_label": {"name": "img_story"}, "body_label": {"name": "body_story"}, "priority": 1}
     rule_feed = {"customization_spec": DEFAULT_RULE_SPEC, "image_label": {"name": "img_feed"},
-                 "body_label": {"name": "body_feed"}, "link_url_label": {"name": "link_feed"}, "priority": 2}
+                 "body_label": {"name": "body_feed"}, "priority": 2}
+    if cta:
+        afs["link_urls"] = [{"website_url": link, "display_url": "", "adlabels": labels("link_story", "link_feed")}]
+        afs["call_to_action_types"] = [cta]
+        rule_story["link_url_label"] = {"name": "link_story"}
+        rule_feed["link_url_label"] = {"name": "link_feed"}
+    if lead:
+        afs["call_to_actions"] = [{"type": cta, "value": {"lead_gen_form_id": str(form_id)}}]
+    afs["ad_formats"] = ["SINGLE_IMAGE" if lead else "AUTOMATIC_FORMAT"]
+    afs["optimization_type"] = "PLACEMENT"
     if title:
         afs["titles"] = [{"text": title, "adlabels": labels("title_story", "title_feed")}]
         rule_story["title_label"] = {"name": "title_story"}
         rule_feed["title_label"] = {"name": "title_feed"}
-    if desc:
+    if desc or not lead:
         afs["descriptions"] = [{"text": desc}]
     afs["asset_customization_rules"] = [rule_story, rule_feed]
 
@@ -324,7 +371,7 @@ def preview_payloads(gym: dict, params: dict, settings: dict, simulated: bool) -
     for i, ad in enumerate(ads):
         aname = ad_name(params, gym, settings, i)
         out[_pk("creativita", i, len(ads))] = payload_creative(
-            aname, gym, ad, settings, form_id or "<ID modulo>", "<hash feed>", "<hash storie>")
+            aname, gym, ad, settings, form_id or "<ID modulo>", "<hash feed>", "<hash storie>", kind_of(params))
         out[_pk("inserzione", i, len(ads))] = payload_ad(aname, "<ID gruppo>", "<ID creatività>")
     return out
 
@@ -357,11 +404,12 @@ def _ambiguous(exc: Exception) -> bool:
 
 
 def verify_creative(client, creative_id: str, form_id: str) -> list:
-    """Rilegge la creatività salvata da Meta: l'ID modulo deve esserci davvero. Restituisce le opzioni automatiche attive."""
+    """Rilegge la creatività salvata da Meta: nelle campagne a contatti l'ID modulo deve esserci davvero (form_id vuoto:
+    notorietà, nessun modulo). Restituisce le opzioni automatiche attive."""
     info = client.get(creative_id, fields="asset_feed_spec{call_to_actions},degrees_of_freedom_spec")
     ctas = (info.get("asset_feed_spec") or {}).get("call_to_actions") or []
     saved = [str((c.get("value") or {}).get("lead_gen_form_id")) for c in ctas]
-    if str(form_id) not in saved:
+    if form_id and str(form_id) not in saved:
         raise metamod.MetaError("Meta non ha salvato l'ID del modulo nella creatività (letto: %s)." % (", ".join(saved) or "nessuno"))
     wanted = CREATIVE_FEATURES["creative_features_spec"]
     feats = (info.get("degrees_of_freedom_spec") or {}).get("creative_features_spec") or {}
@@ -383,6 +431,7 @@ def create_draft(conn, item_id: int, client, uploads: Path, deadline: float | No
     params = json.loads(camp["params_json"])
     ads = get_ads(params)
     n = len(ads)
+    kind = kind_of(params)
     settings = get_settings(conn)
     simulated = bool(getattr(client, "simulated", False))
     ids = normalize_ids(json.loads(item["meta_json"] or "{}"))
@@ -405,7 +454,7 @@ def create_draft(conn, item_id: int, client, uploads: Path, deadline: float | No
 
     acc = gym["ad_account_id"]
     name = final_name(params, gym, settings)
-    form_id, form_suggested = effective_form_id(gym, simulated)
+    form_id, form_suggested = effective_form_id(gym, simulated) if kind == "contatti" else ("", False)
     notes = []
     if form_suggested:
         notes.append("SIMULAZIONE: usato l'ID modulo suggerito (non ancora confermato).")
@@ -430,11 +479,11 @@ def create_draft(conn, item_id: int, client, uploads: Path, deadline: float | No
         # Prima tutte le immagini: se una è difettosa ci si ferma prima di creare qualsiasi cosa su Meta.
         for i, ad in enumerate(ads):
             slot = ids["ads"][i]
-            for kind in ("feed", "story"):
-                if "hash_" + kind not in slot:
+            for fmt in ("feed", "story"):
+                if "hash_" + fmt not in slot:
                     step = label("immagini", i)
                     in_time()
-                    slot["hash_" + kind] = client.upload_image(acc, str(uploads / ad["images"][kind]["file"]))
+                    slot["hash_" + fmt] = client.upload_image(acc, str(uploads / ad["images"][fmt]["file"]))
                     _save(conn, item_id, meta_json=json.dumps(ids))
         step = "campagna"
         if "campaign_id" not in ids:
@@ -458,7 +507,7 @@ def create_draft(conn, item_id: int, client, uploads: Path, deadline: float | No
             step = label("creatività", i)
             if "creative_id" not in slot:
                 in_time()
-                sent[ckey] = payload_creative(aname, gym, ad, settings, form_id, slot["hash_feed"], slot["hash_story"])
+                sent[ckey] = payload_creative(aname, gym, ad, settings, form_id, slot["hash_feed"], slot["hash_story"], kind)
                 slot["creative_id"] = client.post("act_%s/adcreatives" % acc, **sent[ckey])["id"]
                 _save(conn, item_id, meta_json=json.dumps(ids), payload_json=json.dumps(sent, ensure_ascii=False))
             step = label("verifica della creatività", i)
@@ -581,8 +630,9 @@ def start_job(app: Flask, campaign_id: int, item_ids: list, action: str, user: s
     cparams = json.loads(camp["params_json"]) if camp else {}
     n_ads = len(get_ads(cparams)) if camp else 1
     # Il registro si scrive PRIMA di iniziare: se qualcosa si interrompe resta comunque traccia.
-    log_event(conn, user, "campagna #%d: INIZIO %s (%s, %d palestre, %d %s ciascuna, € %s al giorno per palestra)" % (
-        campaign_id, ACTION_LABEL[action], "reale" if settings["mode"] == "reale" else "simulazione", len(item_ids),
+    log_event(conn, user, "campagna #%d: INIZIO %s (%s, %s, %d palestre, %d %s ciascuna, € %s al giorno per palestra)" % (
+        campaign_id, ACTION_LABEL[action], "reale" if settings["mode"] == "reale" else "simulazione",
+        KINDS[kind_of(cparams)].lower(), len(item_ids),
         n_ads, "inserzione" if n_ads == 1 else "inserzioni", cparams.get("budget_eur", "?")),
         "Palestre: " + ", ".join(names))
     if action == "create":

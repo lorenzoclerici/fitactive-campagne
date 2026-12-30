@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Nuova campagna{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Nuova campagna</h1>
+    <p>Che tipo di campagna vuoi fare? Dopo la scelta il percorso è lo stesso: prepari, crei le bozze in pausa, controlli e pubblichi.</p></div>
+</div>
+<div class="grid g2">
+  <a class="card typecard" href="{{ url_for('views.campaign_new', tipo='contatti') }}">
+    <h2>Modulo contatti</h2>
+    <p>Raccoglie i contatti con il modulo di ogni palestra. Serve l'ID del modulo.</p>
+    <span class="btn">Scegli</span>
+  </a>
+  <a class="card typecard" href="{{ url_for('views.campaign_new', tipo='notorieta') }}">
+    <h2>Notorietà</h2>
+    <p>Fa conoscere la palestra a più persone nella sua zona. Non serve il modulo; pulsante e link sono facoltativi.</p>
+    <span class="btn">Scegli</span>
+  </a>
+</div>
+{% endblock %}

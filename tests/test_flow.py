@@ -80,7 +80,7 @@ def main() -> int:
     check(b"1 palestre aggiornate" in r.data and b"Non applicata" in r.data, "elenco incollato applicato con avviso sulle righe non abbinate")
 
     # --- nuova campagna ------------------------------------------------------
-    t = token(c.get("/campagne/nuova").get_data(as_text=True))
+    t = token(c.get("/campagne/nuova?tipo=contatti").get_data(as_text=True))
     start = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%dT09:00")
     end = (datetime.now() + timedelta(days=5)).strftime("%Y-%m-%dT23:00")
 
@@ -233,7 +233,7 @@ def main() -> int:
                 raise metamod.MetaError("risposta mancante", ambiguous=self.ambiguous)
             return {"id": "ID%d" % next(fake_ids)}
 
-    t = token(c.get("/campagne/nuova").get_data(as_text=True))
+    t = token(c.get("/campagne/nuova?tipo=contatti").get_data(as_text=True))
     d2 = data(name="Prova client finto")
     d2.pop("gym_%s" % b["slug"], None)
     d2.update({"_csrf": t, "img_feed_1": (io.BytesIO(png(80, 100)), "f.png"), "img_story_1": (io.BytesIO(png(90, 160)), "s.png")})
@@ -329,7 +329,7 @@ def main() -> int:
                 "img_story_%s" % k: (io.BytesIO(png(90 + i, 160)), "s%s.png" % k)}
 
     def multi(keys, **over):
-        t_ = token(c.get("/campagne/nuova").get_data(as_text=True))
+        t_ = token(c.get("/campagne/nuova?tipo=contatti").get_data(as_text=True))
         d = {"_csrf": t_, "name": "Campagna multi", "ad_keys": ",".join(keys), "budget_eur": "100", "start": start, "end": end,
              "gym_%s" % a["slug"]: "on"}
         for k in keys:
@@ -353,7 +353,7 @@ def main() -> int:
     def item_of(cid_):
         return conn.execute("SELECT id FROM campaign_items WHERE campaign_id=?", (cid_,)).fetchone()["id"]
 
-    page = c.get("/campagne/nuova").get_data(as_text=True)
+    page = c.get("/campagne/nuova?tipo=contatti").get_data(as_text=True)
     check(page.count('class="adcard"') == 2 and 'name="body___K__"' in page and 'id="adtpl"' in page and 'name="ad_keys"' in page,
           "la pagina «Nuova campagna» ha la prima inserzione e il modello per aggiungerne altre")
 
@@ -406,6 +406,84 @@ def main() -> int:
     check(st[item3] == "attiva", "pubblicazione (simulata) di una campagna con 3 inserzioni")
     st = run_c(cid3, "pause", [item3])
     check(st[item3] == "in_pausa", "messa in pausa (simulata) di una campagna con 3 inserzioni")
+
+    # --- campagna di notorietà ---------------------------------------------------------------
+    page = c.get("/campagne/nuova").get_data(as_text=True)
+    check("?tipo=contatti" in page and "?tipo=notorieta" in page and 'name="body_1"' not in page,
+          "«Nuova campagna» chiede prima il tipo: modulo contatti o notorietà")
+    page = c.get("/campagne/nuova?tipo=notorieta").get_data(as_text=True)
+    check('name="kind" value="notorieta"' in page and "Nessun pulsante" in page and 'name="radius_km"' in page and 'name="frequency"' in page,
+          "la pagina della notorietà ha obiettivo, frequenza, raggio e pulsante facoltativo")
+    no_form = next(g for g in gyms if not g["standby"] and g["targeting"] and not g["form_id"]
+                   and (g["targeting"].get("geo_locations") or {}).get("custom_locations") and g["slug"] != a["slug"])
+    zone = no_form["targeting"]["geo_locations"]["custom_locations"]
+
+    def aware(**over):
+        t_ = token(c.get("/campagne/nuova?tipo=notorieta").get_data(as_text=True))
+        d = {"_csrf": t_, "kind": "notorieta", "name": "Notorietà di prova", "ad_keys": "1", "body_1": "Testo notorietà 🧡",
+             "cta_1": "", "goal": "REACH", "frequency": "2", "radius_km": "", "budget_eur": "10", "start": start, "end": end,
+             "gym_%s" % no_form["slug"]: "on",
+             "img_feed_1": (io.BytesIO(png(80, 100)), "feed.png"), "img_story_1": (io.BytesIO(png(90, 160)), "story.png")}
+        d.update(over)
+        return d
+
+    r = post_new(aware(cta_1="SEE_DETAILS", link_1="fitactive"))
+    check(r.status_code == 400 and b"serve un link" in r.data, "notorietà: pulsante senza un link valido rifiutato")
+    r = post_new(aware(cta_1="SIGN_UP"))
+    check(r.status_code == 400 and "Scegli il pulsante".encode() in r.data, "notorietà: i pulsanti del modulo contatti non sono ammessi")
+    r = post_new(aware(frequency="50"))
+    check(r.status_code == 400 and b"Frequenza massima" in r.data, "notorietà: frequenza fuori misura rifiutata")
+    r = post_new(aware(radius_km="500"))
+    check(r.status_code == 400 and b"Raggio" in r.data, "notorietà: raggio fuori misura rifiutato")
+    r = c.post("/campagne/nuova", data=aware(kind="altro"), content_type="multipart/form-data")
+    check(r.status_code == 400, "tipo di campagna sconosciuto rifiutato")
+
+    r = post_new(aware(title_1="Titolo senza pulsante", description_1="Desc"))
+    check(r.status_code == 302, "notorietà: campagna preparata anche per una palestra senza ID modulo")
+    cid_n = int(r.headers["Location"].rsplit("/", 1)[1])
+    page = c.get("/campagne/%d" % cid_n).get_data(as_text=True)
+    check("Notorietà" in page and "Manca l&#39;ID del modulo" not in page and "Modulo:" not in page,
+          "il dettaglio di una notorietà non parla di moduli")
+    item_n = item_of(cid_n)
+    st = run_c(cid_n, "create", [item_n])
+    check(st[item_n] == "bozza", "notorietà: bozza creata (simulazione)")
+    sent_n = json.loads(conn.execute("SELECT payload_json FROM campaign_items WHERE id=?", (item_n,)).fetchone()[0])
+    camp_n, set_n, cr_n = sent_n["campagna"], sent_n["gruppo_inserzioni"], sent_n["creativita"]
+    check(camp_n["objective"] == "OUTCOME_AWARENESS" and camp_n["daily_budget"] == 1000 and camp_n["status"] == "PAUSED",
+          "campagna: obiettivo Notorietà, 10 € al giorno, in pausa")
+    check(set_n["optimization_goal"] == "REACH" and set_n["status"] == "PAUSED" and "destination_type" not in set_n
+          and set_n["frequency_control_specs"] == [{"event": "IMPRESSIONS", "interval_days": 7, "max_frequency": 2}],
+          "gruppo: copertura, al massimo 2 volte in 7 giorni, nessuna destinazione da modulo")
+    check(set_n["targeting"]["geo_locations"]["custom_locations"] == zone, "senza raggio la zona è quella delle campagne contatti")
+    afs_n = cr_n["asset_feed_spec"]
+    check(not any(k in afs_n for k in ("call_to_actions", "call_to_action_types", "link_urls", "titles"))
+          and afs_n["ad_formats"] == ["AUTOMATIC_FORMAT"] and len(afs_n["images"]) == 2 and afs_n["bodies"][0]["text"] == "Testo notorietà 🧡",
+          "creatività: due grafiche e un testo, senza pulsante, link, titolo né modulo")
+    check(afs_n["asset_customization_rules"][0]["customization_spec"]["audience_network_positions"] == ["classic"]
+          and all("link_url_label" not in r_ for r_ in afs_n["asset_customization_rules"]), "regole dei posizionamenti senza link")
+    st = run_c(cid_n, "publish", [item_n])
+    check(st[item_n] == "attiva", "notorietà: pubblicazione (simulata)")
+
+    r = post_new(aware(name="Con pulsante", cta_1="SEE_DETAILS", link_1="https://fitactive.it/landing/app", title_1="Scarica l'app",
+                       goal="AD_RECALL_LIFT", radius_km="7"))
+    check(r.status_code == 302, "notorietà con pulsante, link e raggio preparata")
+    cid_n2 = int(r.headers["Location"].rsplit("/", 1)[1])
+    item_n2 = item_of(cid_n2)
+    run_c(cid_n2, "create", [item_n2])
+    sent_n2 = json.loads(conn.execute("SELECT payload_json FROM campaign_items WHERE id=?", (item_n2,)).fetchone()[0])
+    set_n2, afs_n2 = sent_n2["gruppo_inserzioni"], sent_n2["creativita"]["asset_feed_spec"]
+    check(set_n2["optimization_goal"] == "AD_RECALL_LIFT" and "frequency_control_specs" not in set_n2,
+          "ricordo dell'inserzione: nessun limite di frequenza")
+    check([p_["radius"] for p_ in set_n2["targeting"]["geo_locations"]["custom_locations"]] == [7] * len(zone), "il raggio scelto vale per ogni punto")
+    stored_zone = conn.execute("SELECT targeting_json FROM gyms WHERE id=?", (no_form["id"],)).fetchone()[0]
+    check(json.loads(stored_zone) == no_form["targeting"], "il raggio non modifica i dati della palestra")
+    check(afs_n2["call_to_action_types"] == ["SEE_DETAILS"] and afs_n2["link_urls"][0]["website_url"] == "https://fitactive.it/landing/app"
+          and "call_to_actions" not in afs_n2 and afs_n2["titles"][0]["text"] == "Scarica l'app",
+          "con il pulsante: link e titolo presenti, mai un modulo")
+    check(set(services.kind_of(json.loads(x[0])) for x in conn.execute("SELECT params_json FROM campaigns WHERE id IN (?,?)", (cid3, cid_n)))
+          == {"contatti", "notorieta"}, "i due tipi convivono; le campagne senza tipo restano a modulo contatti")
+    check(services.kind_of({"name": "vecchia"}) == "contatti", "le campagne preparate prima restano a modulo contatti")
+    check(b"<th>Tipo</th>" in c.get("/campagne").data and "Notorietà".encode() in c.get("/campagne").data, "l'elenco campagne mostra il tipo")
 
     # --- con un client «reale» finto: ordine delle chiamate, ripresa, interruzioni ---
     class FailOn(FakeClient):
